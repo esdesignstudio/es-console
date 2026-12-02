@@ -1,0 +1,27 @@
+# es-console
+
+ES 對外服務的內部管理台。Nuxt 4.5.2 + @nuxt/ui ~4.7.1，`ssr: false`（純前端 SPA + Nitro 伺服器端 API）。
+
+## 規則
+- 畫面文字、文件、註解一律繁體中文（台灣用語）；程式碼、指令、檔名維持原文。
+- 埠：容器內 3000，主機只綁 `127.0.0.1:9650`。
+- 密鑰（ADMIN_TOKEN、SESSION_SECRET、SSO_CLIENT_SECRET 等）只放伺服器端 `runtimeConfig`，由 `NUXT_*` 環境變數帶入。不能寫進程式、回應、log、操作紀錄或錯誤訊息。`.env` 不進版控，範本在 `.env.example`。
+- Anthropic 金鑰值與授權碼值不能進 log、操作紀錄、CSV。
+- 操作紀錄只能新增，不提供修改、刪除。
+
+## 架構：核心 + layer
+- 核心（外框、登入、操作紀錄）在 `app/`、`server/`。
+- 每個服務模組是一個 Nuxt layer，放在 `layers/<id>/`（目前只有 `layers/ai`），在根目錄 `nuxt.config.ts` 的 `extends` 登記。
+- layer 自己帶頁面（`app/pages/<id>/...`）、API（`server/api/<id>/...`）、工具。核心不 import layer 的程式碼。
+- layer 在自己的 `app.config.ts` 加 `consoleModules` 項目（型別 `ConsoleModule`，見 `app/utils/nav.ts`）來出現在側欄；陣列會與核心合併，`navGroups()` 依 `order` 排序，「系統」群組固定最後。
+- 注意：Nuxt 4 的核心 `app.config.ts` 在 `app/` 底下；layer 的放 layer 根目錄。
+
+## 指令
+- `pnpm dev`：開發（預設 3000）
+- `pnpm test`：單元測試（vitest，測試放 `test/`）
+- `pnpm build`：正式建置
+- `pnpm typecheck`：型別檢查
+- 本機 Node 22、正式映像 Node 24（`.nvmrc`）；Nuxt 兩者皆可執行。
+
+## 健康檢查
+`GET /healthz` 回 `ok`，不需要登入。

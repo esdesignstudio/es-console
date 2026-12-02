@@ -1,0 +1,9 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+
+:root {
+  --es-topbar-h: 3.25rem;
+  --es-sidebar-w: 14rem;
+  --es-border: var(--ui-border);
+}
+body { background: var(--ui-bg); color: var(--ui-text); }

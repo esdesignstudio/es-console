@@ -1,0 +1,28 @@
+{
+  "name": "es-console",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.14.0",
+  "scripts": {
+    "dev": "nuxt dev",
+    "build": "nuxt build",
+    "preview": "nuxt preview",
+    "postinstall": "nuxt prepare",
+    "typecheck": "nuxi typecheck",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@iconify-json/lucide": "^1.2.102",
+    "@nuxt/ui": "~4.7.1",
+    "mongoose": "^8.16.0",
+    "nuxt": "4.5.2",
+    "tailwindcss": "~4.1.10",
+    "vue": "latest",
+    "vue-router": "latest"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0",
+    "vue-tsc": "^3.3.14"
+  }
+}
