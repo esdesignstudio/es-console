@@ -30,8 +30,8 @@ describe('createAiAdmin', () => {
     expect(JSON.stringify(err)).not.toMatch(/SECRET|es-ai-1|9091/)
   })
   it('逾時不換，回 504', async () => {
-    const fetcher = vi.fn((_u: string, init: any) => new Promise((_r, rej) => init.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })))))
-    await expect(createAiAdmin({ token: 't', urls: ['http://a', 'http://b'], timeoutMs: 20, fetcher: fetcher as any })('/sites'))
+    const fetcher = vi.fn((_u: string, init: { signal: AbortSignal }) => new Promise<never>((_r, rej) => init.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })))))
+    await expect(createAiAdmin({ token: 't', urls: ['http://a', 'http://b'], timeoutMs: 20, fetcher })('/sites'))
       .rejects.toMatchObject({ statusCode: 504 })
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
@@ -61,6 +61,59 @@ describe('createAiAdmin', () => {
     expect(init.method).toBe('POST')
     expect(init.body).toBe('{"a":1}')
     expect(init.headers['Content-Type']).toBe('application/json')
+  })
+})
+
+describe('createAiAdmin 強化', () => {
+  const mk = (fetcher: any, urls = ['http://a', 'http://b']) => createAiAdmin({ token: 't', urls, fetcher })
+  const httpErr = (status: number, error: unknown) => vi.fn(async () => ({ status, json: async () => ({ error }) }))
+  const connErr = (code: string, type: 'cause' | 'direct' = 'cause') => () => Promise.reject(
+    type === 'cause' ? Object.assign(new TypeError('fetch failed'), { cause: { code } }) : Object.assign(new Error('x'), { code }))
+
+  it.each(['bad\ncode', 'Upper', '中文', 'x'.repeat(65), ''])('錯誤碼 %j 不合格 → ai_service_error', async (code) => {
+    await expect(mk(httpErr(400, { code, message: 'm' }))('/sites')).rejects.toMatchObject({ statusCode: 400, statusMessage: 'ai_service_error' })
+  })
+  it('5xx 一律用固定訊息', async () => {
+    await expect(mk(httpErr(500, { code: 'boom', message: 'internal es-ai-1:9091 stack' }))('/sites'))
+      .rejects.toMatchObject({ statusCode: 500, statusMessage: 'boom', message: 'AI 服務回應錯誤' })
+  })
+  it('4xx 訊息截 200 字', async () => {
+    const err: any = await mk(httpErr(400, { code: 'bad', message: 'x'.repeat(500) }))('/sites').catch(e => e)
+    expect(err.message).toBe('x'.repeat(200))
+  })
+  it('4xx 訊息去控制字元', async () => {
+    const err: any = await mk(httpErr(400, { code: 'bad', message: 'a\nb\r\tc' }))('/sites').catch(e => e)
+    expect(err.message).not.toMatch(/[\u0000-\u001f]/)
+    expect(err.message).toContain('a')
+    await expect(mk(httpErr(400, { code: 'bad', message: '\n\n' }))('/sites')).rejects.toMatchObject({ message: 'AI 服務回應錯誤' })
+  })
+
+  it.each(['/../x', 'sites', '/sites?x=1', '/sites#a', '/sites\\x'])('拒絕路徑 %s', async (path) => {
+    const fetcher = vi.fn(async () => ok({}))
+    await expect(mk(fetcher)(path)).rejects.toMatchObject({ statusCode: 400, statusMessage: 'invalid_path' })
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('EHOSTUNREACH 在 POST 也換備援', async () => {
+    const fetcher = vi.fn().mockImplementationOnce(connErr('EHOSTUNREACH')).mockResolvedValueOnce(ok({}))
+    await mk(fetcher)('/sites', { method: 'POST', body: {} })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+  it('ECONNRESET：GET 換備援、POST 不換', async () => {
+    const f1 = vi.fn().mockImplementationOnce(connErr('ECONNRESET')).mockResolvedValueOnce(ok({}))
+    await mk(f1)('/sites')
+    expect(f1).toHaveBeenCalledTimes(2)
+    const f2 = vi.fn(connErr('ECONNRESET'))
+    await expect(mk(f2)('/sites', { method: 'POST', body: {} })).rejects.toMatchObject({ statusCode: 503, statusMessage: 'unreachable' })
+    expect(f2).toHaveBeenCalledTimes(1)
+  })
+  it('沒有 cause 的 TypeError 不換，503', async () => {
+    const f = vi.fn(() => Promise.reject(new TypeError('bad header')))
+    await expect(mk(f)('/sites')).rejects.toMatchObject({ statusCode: 503, statusMessage: 'unreachable' })
+    expect(f).toHaveBeenCalledTimes(1)
+  })
+  it('網址全空 → not_configured', async () => {
+    await expect(mk(vi.fn(), [' ', ''])('/sites')).rejects.toMatchObject({ statusCode: 503, statusMessage: 'not_configured' })
   })
 })
 
