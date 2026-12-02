@@ -23,7 +23,7 @@
     <template #footer>
       <div class="flex w-full justify-end gap-2">
         <UButton variant="ghost" color="neutral" label="取消" @click="() => { open = false }" />
-        <UButton icon="i-lucide-download" label="下載" @click="download" />
+        <UButton icon="i-lucide-download" label="下載" :loading="downloading" :disabled="downloading" @click="download" />
       </div>
     </template>
   </UModal>
@@ -31,6 +31,7 @@
 
 <script setup lang="ts">
 import type { AiSite } from '../../shared/types'
+import { filenameFromDisposition } from '../utils/download'
 
 defineProps<{ sites: AiSite[] }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -42,6 +43,8 @@ const from = ref(thisMonth())
 const to = ref(thisMonth())
 const selected = ref<string[]>([]) // 空 = 全部
 const error = ref('')
+const downloading = ref(false)
+const handleError = useApiErrorHandler()
 
 watch(open, (v) => {
   if (v) {
@@ -62,7 +65,37 @@ function download() {
   }
   const q = new URLSearchParams({ from: from.value, to: to.value })
   if (selected.value.length) q.set('sites', selected.value.join(','))
-  open.value = false
-  window.location.href = `/api/ai/usage.csv?${q.toString()}`
+  void run(`/api/ai/usage.csv?${q.toString()}`)
+}
+
+// 用 fetch 取 blob：401／錯誤走和 useApi 一樣的處理，不會把整個 SPA 導去 JSON 錯誤頁
+async function run(url: string) {
+  downloading.value = true
+  try {
+    const res = await $fetch.raw<Blob>(url, { responseType: 'blob' })
+    const name = filenameFromDisposition(res.headers.get('content-disposition'))
+    const objUrl = URL.createObjectURL(res._data as Blob)
+    const a = document.createElement('a')
+    a.href = objUrl
+    a.download = name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(objUrl), 1000)
+    open.value = false
+  }
+  catch (e: any) {
+    // responseType 是 blob 時錯誤內容也是 Blob，先讀出 JSON 才拿得到伺服器的中文訊息
+    let err = e
+    if (e?.data instanceof Blob) {
+      let data: unknown
+      try { data = JSON.parse(await e.data.text()) } catch { /* 用預設訊息 */ }
+      err = { statusCode: e.statusCode ?? e.status, data }
+    }
+    handleError(err)
+  }
+  finally {
+    downloading.value = false
+  }
 }
 </script>

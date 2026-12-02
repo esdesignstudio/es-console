@@ -171,8 +171,9 @@ async function toggleStatus() {
   })
   if (!ok) return
   try {
-    site.value = await svc.update(id.value, { status: suspend ? 'suspended' : 'active' })
-    fillForm(site.value)
+    const r = await svc.update(id.value, { status: suspend ? 'suspended' : 'active' })
+    // 只更新狀態，保留基本資料表單裡還沒儲存的修改
+    site.value = { ...site.value, status: r.status }
   }
   catch { /* 已提示 */ }
 }
@@ -233,6 +234,17 @@ async function loadUsage() {
   }
   catch { months.value = [] }
 }
+
+// 有未儲存的修改時，離開頁面要先確認
+onBeforeRouteLeave(async () => {
+  if (!dirty.value) return true
+  return await confirm({ title: '離開這一頁？', message: '基本資料有尚未儲存的修改，離開後會遺失。', confirmText: '離開', color: 'warning' })
+})
+function onBeforeUnload(e: BeforeUnloadEvent) {
+  if (dirty.value) e.preventDefault()
+}
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
 
 onMounted(load)
 useHead({ title: computed(() => `${id.value} - AI 站台 - ES Console`) })
