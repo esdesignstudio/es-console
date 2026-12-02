@@ -41,6 +41,8 @@ export default defineNuxtConfig({
     ssoClientSecret: '', // NUXT_SSO_CLIENT_SECRET
     publicOrigin: '', // NUXT_PUBLIC_ORIGIN，例如 https://console.e-s.tw；沒設就用請求自己的 origin
     cookieSecure: process.env.NODE_ENV !== 'development', // 預設只有 `nuxt dev` 不加 Secure；本機跑正式 build 走 http 時設 NUXT_COOKIE_SECURE=false
+    aiAdminToken: '', // NUXT_AI_ADMIN_TOKEN，es-ai 管理 API 的 Bearer 金鑰
+    aiAdminUrls: 'http://es-ai-1:9091,http://es-ai-2:9091', // NUXT_AI_ADMIN_URLS，逗號分隔；連線失敗才換下一個
     mongodbUri: '', // NUXT_MONGODB_URI，例如 mongodb://127.0.0.1:27017/es_console
     // 開發用假登入：DEV_FAKE_LOGIN=1 且 `nuxt dev` 才成立；正式 build 的路由另外用 import.meta.dev 擋掉。
     devFakeLogin: process.env.DEV_FAKE_LOGIN === '1',
