@@ -1,0 +1,69 @@
+import { describe, expect, it, vi } from 'vitest'
+import { TOKEN_RESPONSE_HEADERS, createSite, parseCreateBody, parseKeyBody, parsePatchBody, rotateSiteToken, setSiteKey, updateSite } from '../layers/ai/server/utils/siteService'
+
+const site = { site_id: 'sit', name: 'SIT', customer_id: 'es', status: 'active', quota_usd: 50, period_start: null, period_end: null, anthropic_key_last4: 'abcd', has_token: true, used_usd: 1, created_at: '' }
+function deps(adminImpl: (p: string, i?: any) => any) {
+  const audit = vi.fn(async () => {})
+  return { d: { admin: vi.fn(async (p: string, i?: any) => adminImpl(p, i)), audit, actor: { sub: 'u1', name: 'Les' }, ip: '1.2.3.4' }, audit }
+}
+
+describe('updateSite', () => {
+  it('改額度記 site.update 與差異', async () => {
+    const { d, audit } = deps((p, i) => (i?.method === 'PATCH' ? { ...site, quota_usd: 80 } : site))
+    await updateSite(d, 'sit', { quota_usd: 80 })
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'site.update', target: 'sit', result: 'ok', changes: { quota_usd: [50, 80] } }))
+  })
+  it('只改 status 記 suspend', async () => {
+    const { d, audit } = deps((p, i) => (i?.method === 'PATCH' ? { ...site, status: 'suspended' } : site))
+    await updateSite(d, 'sit', { status: 'suspended' })
+    expect(audit.mock.calls[0][0].action).toBe('site.suspend')
+  })
+  it('失敗也記一筆再丟出', async () => {
+    const { d, audit } = deps((p, i) => { if (i?.method === 'PATCH') throw Object.assign(new Error('x'), { statusCode: 400, statusMessage: 'bad_request' }); return site })
+    await expect(updateSite(d, 'sit', { quota_usd: -1 })).rejects.toBeTruthy()
+    expect(audit.mock.calls[0][0]).toMatchObject({ result: 'error', errorCode: 'bad_request' })
+  })
+})
+
+describe('密鑰不入紀錄', () => {
+  it('設金鑰只記末四碼', async () => {
+    const { d, audit } = deps((p, i) => (i?.method === 'PUT' ? { anthropic_key_last4: 'wxyz' } : site))
+    await setSiteKey(d, 'sit', 'sk-ant-api03-SECRETVALUE-wxyz')
+    expect(JSON.stringify(audit.mock.calls)).not.toContain('SECRETVALUE')
+    expect(audit.mock.calls[0][0].changes).toEqual({ anthropic_key_last4: ['abcd', 'wxyz'] })
+  })
+  it('換發授權碼不記授權碼', async () => {
+    const { d, audit } = deps(() => ({ token: 'esai_TOKENVALUE' }))
+    const out = await rotateSiteToken(d, 'sit')
+    expect(out.token).toBe('esai_TOKENVALUE')
+    expect(JSON.stringify(audit.mock.calls)).not.toContain('TOKENVALUE')
+  })
+})
+
+describe('createSite', () => {
+  it('記 site.create，三欄位 [null, 值]', async () => {
+    const { d, audit } = deps(() => site)
+    await createSite(d, { site_id: 'sit', name: 'SIT', customer_id: 'es' })
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'site.create', target: 'sit', result: 'ok', changes: { site_id: [null, 'sit'], name: [null, 'SIT'], customer_id: [null, 'es'] } }))
+  })
+})
+
+describe('路由輔助', () => {
+  it('token 回應標頭為 no-store', () => {
+    expect(TOKEN_RESPONSE_HEADERS).toEqual({ 'Cache-Control': 'no-store' })
+  })
+  it('PATCH 只留允許欄位，空的丟 400', () => {
+    expect(parsePatchBody({ quota_usd: 5, evil: 1 })).toEqual({ quota_usd: 5 })
+    expect(() => parsePatchBody({ evil: 1 })).toThrow()
+    expect(() => parsePatchBody(null)).toThrow()
+  })
+  it('金鑰空白或非字串丟 400', () => {
+    expect(() => parseKeyBody({ key: '  ' })).toThrow()
+    expect(() => parseKeyBody({ key: 5 })).toThrow()
+    expect(parseKeyBody({ key: ' abc ' })).toBe('abc')
+  })
+  it('POST 欄位必須是字串', () => {
+    expect(() => parseCreateBody({ site_id: 'a', name: 1, customer_id: 'x' })).toThrow()
+    expect(parseCreateBody({ site_id: 'sit', name: 'N', customer_id: 'c' })).toEqual({ site_id: 'sit', name: 'N', customer_id: 'c' })
+  })
+})
