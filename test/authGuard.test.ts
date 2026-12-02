@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest'
+import { authDecision } from '../server/utils/authGuard'
+
+describe('authDecision', () => {
+  it('公開路徑不用登入', () => {
+    for (const p of ['/healthz', '/auth/sso/start', '/auth/sso/callback', '/login-error', '/_nuxt/app.js'])
+      expect(authDecision(p, false)).toBe('allow')
+  })
+  it('公開路徑帶查詢字串也一樣', () => {
+    expect(authDecision('/login-error?code=denied', false)).toBe('allow')
+    expect(authDecision('/auth/sso/start?return=%2Fai%2Fsites', false)).toBe('allow')
+  })
+  it('沒登入：API 回 401，頁面導去登入', () => {
+    expect(authDecision('/api/ai/sites', false)).toBe('unauthorized')
+    expect(authDecision('/api/me', false)).toBe('unauthorized')
+    expect(authDecision('/ai/sites', false)).toBe('login')
+    expect(authDecision('/', false)).toBe('login')
+  })
+  it('有登入都放行', () => {
+    expect(authDecision('/api/ai/sites', true)).toBe('allow')
+    expect(authDecision('/ai/sites', true)).toBe('allow')
+  })
+  it('dev-login 不算公開（由路由自己決定 404）', () => {
+    expect(authDecision('/auth/dev-login', false)).toBe('allow')
+  })
+  it('長得像公開路徑的前綴不會被放行', () => {
+    expect(authDecision('/healthz-x', false)).toBe('login')
+    expect(authDecision('/auth/sso/startx', false)).toBe('login')
+    expect(authDecision('/login-errors', false)).toBe('login')
+    expect(authDecision('/_nuxtx/a', false)).toBe('login')
+  })
+})

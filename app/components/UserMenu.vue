@@ -1,4 +1,4 @@
-<!-- 上方列的使用者選單。Task 2 加上 /api/me 之後，改讀登入者的名字與 Email。 -->
+<!-- 上方列的使用者選單：顯示登入者名字，並提供登出。 -->
 <template>
   <UDropdownMenu :items="items" :content="{ align: 'end', sideOffset: 6 }" :ui="{ content: 'min-w-56' }">
     <button type="button" class="ml-1 flex h-9 items-center gap-2 border-l border-(--es-border) pl-3 pr-1" aria-label="使用者選單">
@@ -12,12 +12,20 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
 
-// 暫時的預設名稱，Task 2 換成 /api/me。
-const name = ref('使用者')
+const { data: me } = useFetch<{ sub: string; name: string }>('/api/me', { server: false, key: 'me' })
+const name = computed(() => me.value?.name || '使用者')
+
+async function logout() {
+  try {
+    await $fetch('/auth/logout', { method: 'POST' })
+  } finally {
+    // 整頁導向，避免留下登入時的頁面狀態。
+    window.location.href = '/login-error?code=logout'
+  }
+}
 
 const items = computed<DropdownMenuItem[][]>(() => [
   [{ type: 'label', label: name.value }],
-  // 登出在 Task 2 接上 /api/auth/logout。
-  [{ label: '登出', icon: 'i-lucide-log-out', disabled: true }],
+  [{ label: '登出', icon: 'i-lucide-log-out', onSelect: logout }],
 ])
 </script>
