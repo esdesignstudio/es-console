@@ -1,0 +1,239 @@
+<!-- AI 服務 › 站台詳細 -->
+<template>
+  <div class="mx-auto max-w-4xl space-y-6">
+    <div class="flex items-center gap-3">
+      <UButton to="/ai/sites" icon="i-lucide-arrow-left" variant="ghost" color="neutral" label="站台列表" />
+      <h1 class="text-xl font-bold text-(--ui-text-highlighted)">{{ site?.name || id }}</h1>
+      <UBadge v-if="site" :color="site.status === 'active' ? 'success' : 'neutral'" variant="subtle" :label="site.status === 'active' ? '啟用' : '暫停'" />
+    </div>
+
+    <template v-if="site">
+      <section class="space-y-3 rounded-lg border border-(--es-border) bg-(--ui-bg) p-4">
+        <h2 class="font-semibold">基本資料</h2>
+        <form class="grid gap-3 sm:grid-cols-2" @submit.prevent="save">
+          <UFormField label="站台代號"><UInput :model-value="site.site_id" disabled class="w-full" /></UFormField>
+          <UFormField label="名稱"><UInput v-model="form.name" class="w-full" /></UFormField>
+          <UFormField label="客戶ID"><UInput v-model="form.customer_id" class="w-full" /></UFormField>
+          <UFormField label="額度（美金）"><UInput v-model.number="form.quota_usd" type="number" min="0" step="0.01" class="w-full" /></UFormField>
+          <UFormField label="期間起日（台北）"><UInput v-model="form.start" type="date" class="w-full" /></UFormField>
+          <UFormField label="期間最後一天（台北，含）"><UInput v-model="form.end" type="date" class="w-full" /></UFormField>
+          <div class="flex items-center justify-between sm:col-span-2">
+            <p class="text-sm text-(--ui-text-muted)">已用 {{ formatUsd(site.used_usd) }}（{{ pctText }}）；期間設定後無法清除，只能改日期。</p>
+            <UButton type="submit" label="儲存" :loading="saving" :disabled="saving || !dirty" />
+          </div>
+        </form>
+      </section>
+
+      <section class="space-y-2 rounded-lg border border-(--es-border) bg-(--ui-bg) p-4">
+        <h2 class="font-semibold">狀態</h2>
+        <UButton
+          :color="site.status === 'active' ? 'warning' : 'success'"
+          variant="outline"
+          :icon="site.status === 'active' ? 'i-lucide-pause' : 'i-lucide-play'"
+          :label="site.status === 'active' ? '暫停站台' : '恢復站台'"
+          @click="toggleStatus"
+        />
+      </section>
+
+      <section class="space-y-2 rounded-lg border border-(--es-border) bg-(--ui-bg) p-4">
+        <h2 class="font-semibold">Anthropic 金鑰</h2>
+        <p class="text-sm">目前：<span class="font-mono">{{ site.anthropic_key_last4 ? `****${site.anthropic_key_last4}` : '未設' }}</span></p>
+        <form v-if="keyOpen" class="flex gap-2" autocomplete="off" @submit.prevent="submitKey">
+          <UInput v-model="keyInput" type="password" autocomplete="new-password" placeholder="貼上新的金鑰" class="flex-1" />
+          <UButton type="submit" label="送出" :loading="keySaving" :disabled="!keyInput.trim() || keySaving" />
+          <UButton variant="ghost" color="neutral" label="取消" @click="closeKey" />
+        </form>
+        <UButton v-else variant="outline" color="neutral" icon="i-lucide-key-round" label="設定金鑰" @click="() => { keyOpen = true }" />
+      </section>
+
+      <section class="space-y-2 rounded-lg border border-(--es-border) bg-(--ui-bg) p-4">
+        <h2 class="font-semibold">授權碼</h2>
+        <p class="text-sm">目前：{{ site.has_token ? '已設' : '未設' }}（授權碼只會在換發時顯示一次）</p>
+        <UButton variant="outline" color="warning" icon="i-lucide-refresh-cw" label="換發授權碼" @click="rotate" />
+      </section>
+
+      <section class="space-y-2 rounded-lg border border-(--es-border) bg-(--ui-bg) p-4">
+        <div class="flex flex-wrap items-end gap-3">
+          <h2 class="mr-auto font-semibold">每月用量</h2>
+          <UFormField label="起"><UInput v-model="uFrom" type="month" /></UFormField>
+          <UFormField label="迄"><UInput v-model="uTo" type="month" /></UFormField>
+          <UButton variant="outline" color="neutral" label="查詢" @click="loadUsage" />
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="text-left text-(--ui-text-muted)">
+              <tr>
+                <th class="py-1 pr-3 font-medium">月份</th><th class="pr-3 font-medium">呼叫次數</th><th class="pr-3 font-medium">輸入 token</th>
+                <th class="pr-3 font-medium">輸出 token</th><th class="pr-3 font-medium">快取讀 token</th><th class="pr-3 font-medium">快取寫 token</th><th class="font-medium">成本 USD</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="m in months" :key="m.month" class="border-t border-(--es-border)">
+                <td class="py-1 pr-3">{{ m.month }}</td><td class="pr-3">{{ m.calls }}</td><td class="pr-3">{{ m.input_tokens }}</td>
+                <td class="pr-3">{{ m.output_tokens }}</td><td class="pr-3">{{ m.cache_read_tokens }}</td><td class="pr-3">{{ m.cache_write_tokens }}</td><td>{{ formatUsd(m.cost_usd) }}</td>
+              </tr>
+              <tr v-if="!months.length"><td colspan="7" class="py-4 text-center text-(--ui-text-muted)">沒有用量</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+    <p v-else-if="!loading" class="text-(--ui-text-muted)">找不到這個站台。</p>
+
+    <AiTokenRevealDialog v-model="newToken" />
+  </div>
+</template>
+
+<script setup lang="ts">
+import type { AiSite, AiSitePatch, AiUsageMonth } from '../../../../shared/types'
+import { formatUsd, periodFromApi, periodToApi, usagePercent } from '../../../utils/aiDates'
+
+const route = useRoute()
+const id = computed(() => String(route.params.id))
+const svc = useAiSites()
+const toast = useToast()
+const { confirm } = useConfirm()
+
+const site = ref<AiSite | null>(null)
+const loading = ref(true)
+const saving = ref(false)
+const form = reactive({ name: '', customer_id: '', quota_usd: 0, start: '', end: '' })
+
+const pctText = computed(() => {
+  const p = site.value ? usagePercent(site.value.used_usd, site.value.quota_usd) : null
+  return p === null ? '未設額度' : `${Math.floor(p)}%`
+})
+
+function fillForm(s: AiSite) {
+  const p = periodFromApi(s.period_start, s.period_end)
+  Object.assign(form, { name: s.name, customer_id: s.customer_id, quota_usd: s.quota_usd, start: p.start, end: p.end })
+}
+
+// 只送使用者改過的欄位；期間兩個一起送（沒設過就不送 null）
+function buildPatch(): AiSitePatch {
+  const s = site.value!
+  const patch: AiSitePatch = {}
+  if (form.name !== s.name) patch.name = form.name
+  if (form.customer_id !== s.customer_id) patch.customer_id = form.customer_id
+  if (Number(form.quota_usd) !== s.quota_usd) patch.quota_usd = Number(form.quota_usd)
+  const p = periodFromApi(s.period_start, s.period_end)
+  if (form.start !== p.start || form.end !== p.end) Object.assign(patch, periodToApi(form.start, form.end))
+  return patch
+}
+
+const dirty = computed(() => {
+  if (!site.value) return false
+  const s = site.value
+  const p = periodFromApi(s.period_start, s.period_end)
+  return form.name !== s.name || form.customer_id !== s.customer_id || Number(form.quota_usd) !== s.quota_usd || form.start !== p.start || form.end !== p.end
+})
+
+async function load() {
+  loading.value = true
+  try {
+    site.value = await svc.get(id.value)
+    fillForm(site.value)
+    await loadUsage()
+  }
+  catch { site.value = null }
+  finally { loading.value = false }
+}
+
+async function save() {
+  if (!site.value) return
+  let patch: AiSitePatch
+  try {
+    patch = buildPatch()
+  }
+  catch {
+    toast.add({ title: '期間需要同時填起日與最後一天', color: 'warning' })
+    return
+  }
+  if (!Object.keys(patch).length) return
+  saving.value = true
+  try {
+    site.value = await svc.update(id.value, patch)
+    fillForm(site.value)
+    toast.add({ title: '已儲存', color: 'success' })
+  }
+  catch { /* 已提示 */ }
+  finally { saving.value = false }
+}
+
+async function toggleStatus() {
+  if (!site.value) return
+  const suspend = site.value.status === 'active'
+  const ok = await confirm({
+    title: suspend ? '暫停站台？' : '恢復站台？',
+    message: suspend ? '暫停後，這個站台的 AI 呼叫會被拒絕。' : '恢復後，這個站台可以再呼叫 AI。',
+    confirmText: suspend ? '暫停' : '恢復',
+    color: suspend ? 'warning' : 'primary',
+  })
+  if (!ok) return
+  try {
+    site.value = await svc.update(id.value, { status: suspend ? 'suspended' : 'active' })
+    fillForm(site.value)
+  }
+  catch { /* 已提示 */ }
+}
+
+// Anthropic 金鑰：送出後立刻清空，不回顯
+const keyOpen = ref(false)
+const keyInput = ref('')
+const keySaving = ref(false)
+function closeKey() {
+  keyInput.value = ''
+  keyOpen.value = false
+}
+async function submitKey() {
+  const key = keyInput.value.trim()
+  if (!key) return
+  keyInput.value = ''
+  keySaving.value = true
+  try {
+    const r = await svc.setKey(id.value, key)
+    if (site.value) site.value = { ...site.value, anthropic_key_last4: r.anthropic_key_last4 }
+    keyOpen.value = false
+    toast.add({ title: '金鑰已更新', color: 'success' })
+  }
+  catch { /* 已提示 */ }
+  finally { keySaving.value = false }
+}
+
+// 授權碼：只留在 newToken，對話框關閉就清成 null
+const newToken = ref<string | null>(null)
+async function rotate() {
+  const ok = await confirm({
+    title: '換發授權碼？',
+    message: '舊授權碼立即失效，客戶站要重新填',
+    confirmText: '換發',
+    color: 'warning',
+  })
+  if (!ok) return
+  try {
+    const r = await svc.rotateToken(id.value)
+    newToken.value = r.token
+    if (site.value) site.value = { ...site.value, has_token: true }
+  }
+  catch { /* 已提示 */ }
+}
+
+// 每月用量（預設近 12 個月，含本月）
+const nowMonth = new Date(Date.now() + 8 * 3600_000)
+const uTo = ref(nowMonth.toISOString().slice(0, 7))
+const uFrom = ref(new Date(Date.UTC(nowMonth.getUTCFullYear() - 1, nowMonth.getUTCMonth() + 1, 1)).toISOString().slice(0, 7))
+const months = ref<AiUsageMonth[]>([])
+
+async function loadUsage() {
+  if (!/^\d{4}-\d{2}$/.test(uFrom.value) || !/^\d{4}-\d{2}$/.test(uTo.value) || uFrom.value > uTo.value) return
+  try {
+    // 伺服器的 from/to 是 YYYY-MM（含）
+    const r = await svc.usage(id.value, uFrom.value, uTo.value)
+    months.value = r.months
+  }
+  catch { months.value = [] }
+}
+
+onMounted(load)
+useHead({ title: computed(() => `${id.value} - AI 站台 - ES Console`) })
+</script>
