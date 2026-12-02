@@ -1,0 +1,37 @@
+# 專案名稱固定 es-console：docker compose -p es-console up -d --build
+# 部署在 ss-uat（/srv/esapp/es-console）。共用主機：只對本專案操作，不要動其他專案的容器或網路。
+# 第一次部署前：docker network create es-ai-admin（es-ai 已建立就不用）。
+services:
+  app:
+    build: .
+    ports: ['127.0.0.1:9650:3000']   # 只綁 loopback，由同機 nginx 代理
+    env_file: .env
+    networks: [default, es-ai-admin]  # es-ai-admin：連 http://es-ai-1:9091（es-ai 管理 API）
+    depends_on: [mongo]
+    restart: unless-stopped
+    mem_limit: 512m
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/healthz | grep -qx ok']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    mem_limit: 1g
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+    volumes:
+      - es-console-mongo:/data/db
+    # 不 publish 埠；只在本專案的 default 網路上（app 以 mongodb://mongo:27017/es_console 連）。
+
+volumes:
+  es-console-mongo:
+
+networks:
+  es-ai-admin:
+    external: true   # es-ai 的管理網路（es-ai 容器別名 es-ai-1／es-ai-2）；本專案只加入，不建立

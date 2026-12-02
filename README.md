@@ -1,0 +1,126 @@
+# es-console
+
+ES 對外服務的內部管理台（Nuxt 4 + @nuxt/ui，純前端 SPA + Nitro 伺服器端 API）。第一個服務模組是 AI（管理 es-ai 的站台、額度、金鑰、授權碼與用量匯出）。架構與規則見 `CLAUDE.md`，設計見 es-ai-service 的 `docs/superpowers/specs/2026-12-02-es-console-design.md`。
+
+> **正式環境的每一步都要 Les 同意後才做**（動 ss-uat、nginx、DNS、憑證、StudioCore 正式站都一樣）。本文件只是步驟，不是授權。密碼、金鑰、授權碼的值不寫進任何文件、log 或 commit。
+
+## 本機開發
+
+需求：Node 22 以上（正式映像用 Node 24，見 `.nvmrc`）、pnpm 10.14.0（`corepack enable` 會依 `packageManager` 取得）、本機 MongoDB。
+
+```bash
+pnpm install
+cp .env.example .env      # 本機值：NUXT_MONGODB_URI=mongodb://127.0.0.1:27017/es_console，其餘依需要填
+pnpm dev                  # http://localhost:3000
+```
+
+沒有 StudioCore 時用開發假登入：`.env` 加 `DEV_FAKE_LOGIN=1`，用 `pnpm dev` 啟動後打開 `http://localhost:3000/auth/dev-login` 即以「開發者」身分登入。這個路由只在 `nuxt dev` 且 `DEV_FAKE_LOGIN=1` 時存在，正式 build 呼叫一律回 404。
+
+連 es-ai 管理 API 要設 `NUXT_AI_ADMIN_TOKEN`、`NUXT_AI_ADMIN_URLS`（本機要能連到 es-ai 的 9091，通常需要自己轉埠或用假資料）。要用真的 StudioCore 登入，設 `NUXT_SSO_ISSUER`、`NUXT_SSO_CLIENT_ID`、`NUXT_SSO_CLIENT_SECRET`，callback 為 `http://localhost:3000/auth/sso/callback`。
+
+## 測試
+
+```bash
+pnpm test         # vitest 單元測試（test/）
+pnpm typecheck    # 型別檢查
+pnpm build        # 正式建置，輸出 .output/
+```
+
+## 環境變數（`.env`）
+
+範本在 `.env.example`，key 與 `nuxt.config.ts` 的 `runtimeConfig` 一致：
+
+| 變數 | 說明 |
+|---|---|
+| `NUXT_AI_ADMIN_TOKEN` | es-ai 管理 API 的 Bearer 金鑰，與 es-ai `deploy/.env` 的 `ES_AI_ADMIN_TOKEN` 同值 |
+| `NUXT_AI_ADMIN_URLS` | 管理 API 網址，逗號分隔；預設 `http://es-ai-1:9091,http://es-ai-2:9091`，連線失敗才換下一個 |
+| `NUXT_SESSION_SECRET` | 登入狀態加密，至少 32 字元 |
+| `NUXT_SSO_ISSUER` | `https://studiocore.sauce-stack.co` |
+| `NUXT_SSO_CLIENT_ID` | `es-console` |
+| `NUXT_SSO_CLIENT_SECRET` | StudioCore 登記的 secret |
+| `NUXT_PUBLIC_ORIGIN` | `https://console.e-s.tw`（決定 redirect_uri） |
+| `NUXT_COOKIE_SECURE` | 正式環境不要設（預設 true）；本機 http 跑正式 build 才設 `false` |
+| `NUXT_MONGODB_URI` | compose 內為 `mongodb://mongo:27017/es_console` |
+
+`DEV_FAKE_LOGIN` 只給本機 `pnpm dev`，正式 `.env` 不要放。
+
+## 部署到 ss-uat
+
+主機：ss-uat（共用主機，**只動本專案**，不要 `docker system prune`，不要碰其他專案的容器、網路、volume）。目錄 `/srv/esapp/es-console`，compose 專案名固定 `es-console`，埠 `127.0.0.1:9650`（先確認沒被占用：`ss -ltnp | grep ':9650\b'` 應無輸出）。
+
+### 第 0 步：白名單檢查（寫程式前就要做，Les 用 sudo）
+
+白名單靠 nginx 看到的來源 IP。若路由器轉送公網連線時把來源改成 192.168.50.1，所有外面的人都像內網，白名單就失效。檢查 ss-uat 的 `/var/log/nginx/access.log`，找公網來的請求（例如掃描程式）顯示的來源 IP：
+
+- 顯示真實外部 IP：照 `deploy/nginx-console.conf`。
+- 只有內網連自己的公網網域時顯示 192.168.50.1，外面來的都是真實 IP：一樣照設定（路由器的 NAT 迴路行為，內網網段規則剛好涵蓋）。
+- **外面來的連線也全部顯示成 192.168.50.1**：不能用內網網段當白名單，nginx 連 Les 的固定 IP 也看不到。備案「對外網域只放 Les 的固定 IP、內網同事改用 ss-uat 內網位址」在這種情況做不到，只剩在路由器限制（只把 443 轉給白名單 IP）。停下來，跟 Les 與管路由器的同事討論，不要上線。
+
+另外用白名單以外的網路（例如手機行動網路）打開 `console.e-s.tw`，必須看到 403。
+
+### 第 1 步：StudioCore 登記 client（Les 或 Eason，正式站）
+
+StudioCore 需已部署支援 `allowedRoles` 的單一登入。在 `SSO_CLIENTS` 加一筆（secret 為佔位，真值另外產生、只放 StudioCore 與本機 `.env`）：
+
+```json
+{
+  "id": "es-console",
+  "secret": "<由 openssl rand -hex 32 產生，不要寫進文件>",
+  "redirectUris": ["https://console.e-s.tw/auth/sso/callback"],
+  "allowedRoles": ["admin"]
+}
+```
+
+實際欄位名稱以 StudioCore 的 `SSO_CLIENTS` 格式為準。
+
+### 第 2 步：部署容器
+
+```bash
+# 本機：打包目前 commit
+git archive --format=tar.gz -o /tmp/es-console.tgz HEAD
+scp -P 2001 /tmp/es-console.tgz ss-admin@220.135.109.247:/tmp/   # ss-uat
+
+# 主機
+mkdir -p /srv/esapp/es-console && cd /srv/esapp/es-console
+tar xzf /tmp/es-console.tgz
+cp .env.example .env && chmod 600 .env   # 第一次：填入真值（值不寫進文件、不貼進聊天）
+docker network inspect es-ai-admin >/dev/null 2>&1 || docker network create es-ai-admin   # 通常 es-ai 已建好
+docker compose -p es-console up -d --build
+docker compose -p es-console ps          # app 應為 healthy
+curl -s http://127.0.0.1:9650/healthz    # ok
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9650/api/ai/sites   # 401
+docker network inspect es-ai-admin       # 確認 es-console-app 已加入
+```
+
+### 第 3 步：nginx、DNS、憑證（Les 用 sudo）
+
+1. DNS：`console.e-s.tw` 指到 220.135.109.247。
+2. 把 `deploy/nginx-console.conf` 放到 `/etc/nginx/sites-available/console.e-s.tw`，**把 `<LES_FIXED_IP>` 換成 Les 的固定 IP**，連到 `sites-enabled`。憑證還沒有時，先只啟用 80 的 server（443 區塊暫時註解），`sudo nginx -t && sudo systemctl reload nginx`。
+3. `sudo certbot --nginx -d console.e-s.tw`（ACME 路徑對所有人放行），完成後啟用 443 區塊與 80 轉 443。
+4. 用白名單外的網路確認 403（見第 0 步）。
+
+### 備份
+
+操作紀錄在 `es-console-mongo` volume。`deploy/backup-mongo.sh` 每日 mongodump（gzip），存到 `/srv/esapp/backups/es-console`（volume 以外），保留最新 14 份，資料太小時以非 0 結束：
+
+```bash
+sudo install -m 755 deploy/backup-mongo.sh /usr/local/bin/es-console-backup-mongo
+( crontab -l 2>/dev/null; echo '50 3 * * * /usr/local/bin/es-console-backup-mongo >> /var/log/es-console-backup.log 2>&1' ) | crontab -
+```
+
+還原：`docker compose -p es-console exec -T mongo mongorestore --archive --gzip --drop < <檔案>`。
+
+### 更新
+
+重新打包上傳、解開（不要覆蓋 `.env`），再 `docker compose -p es-console up -d --build`。
+
+## 驗收清單（部署後；以下尚未執行）
+
+**不要對 `sit` 站台換發授權碼或換金鑰**（會讓 SIT 斷線）。另外建一個 `console-test` 站台測試，測完暫停它。
+
+- [ ] 白名單以外的網路打開 `https://console.e-s.tw` 得到 403
+- [ ] StudioCore 一般帳號登入被拒；admin 能進
+- [ ] 六項功能（建站台、額度、金鑰、授權碼、狀態、用量）在 `console-test` 各做一次，結果與 `deploy/admin-cli.sh get/usage`（es-ai-service）一致，每項都有操作紀錄
+- [ ] 換發授權碼只顯示一次；`docker compose -p es-console logs` 與操作紀錄裡搜不到金鑰和授權碼
+- [ ] 匯出 CSV 用 Excel 開啟，中文正常，數字與 `admin-cli.sh usage` 一致
+- [ ] `curl https://console.e-s.tw/healthz` 從白名單內回 `ok`；9650 不對外（`ss -ltnp` 只在 127.0.0.1）
