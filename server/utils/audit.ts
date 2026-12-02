@@ -18,6 +18,14 @@ export interface AuditInput {
 }
 
 export const AUDIT_PAGE_SIZE = 50
+export const AUDIT_MAX_PAGE = 10000
+
+/** 頁碼正規化：非安全整數或小於 1 當成 1，超過上限就取上限。 */
+export function normalizePage(page: unknown): number {
+  const n = typeof page === 'number' ? page : Number.NaN
+  if (!Number.isSafeInteger(n) || n < 1) return Number.isFinite(n) && n > AUDIT_MAX_PAGE ? AUDIT_MAX_PAGE : 1
+  return Math.min(n, AUDIT_MAX_PAGE)
+}
 
 /** 只列有變的欄位。 */
 export function diffChanges(before: Record<string, unknown>, after: Record<string, unknown>, fields: string[]): Record<string, [unknown, unknown]> {
@@ -45,7 +53,7 @@ export function auditQuery(q: { module?: string; target?: string; actor?: string
   if (q.module) filter.module = q.module
   if (q.target) filter.target = q.target
   if (q.actor) filter['actor.sub'] = q.actor
-  const page = Number.isFinite(q.page) && (q.page as number) >= 1 ? Math.floor(q.page as number) : 1
+  const page = normalizePage(q.page)
   return { filter, skip: (page - 1) * AUDIT_PAGE_SIZE, limit: AUDIT_PAGE_SIZE }
 }
 

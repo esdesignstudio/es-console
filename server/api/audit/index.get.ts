@@ -1,7 +1,7 @@
 // 操作紀錄列表（唯讀；沒有修改、刪除的 API）。
 import { getQuery } from 'h3'
 import { AuditEntry } from '../../models/AuditEntry'
-import { auditQuery } from '../../utils/audit'
+import { auditQuery, normalizePage } from '../../utils/audit'
 import { connectDb } from '../../utils/db'
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
@@ -10,7 +10,7 @@ export default defineEventHandler(async (event) => {
   await requireConsoleUser(event)
   setResponseHeader(event, 'Cache-Control', 'no-store')
   const q = getQuery(event)
-  const page = Math.max(1, Math.floor(Number(str(q.page)) || 1))
+  const page = normalizePage(Number(str(q.page)))
   const { filter, skip, limit } = auditQuery({ module: str(q.module), target: str(q.target), actor: str(q.actor), page })
   try {
     await connectDb()
