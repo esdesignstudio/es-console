@@ -3,7 +3,7 @@
 // StudioCore 的 access_token 只在這個請求裡用來讀一次 userinfo，不會被存下來，也不寫 log。
 // 非管理員的帳號由 StudioCore 端拒絕（回 error=access_denied 或不發 code），這裡不看角色。
 import { safeRedirect } from '../../../utils/safeRedirect'
-import { sessionSecretOf, setConsoleUser } from '../../../utils/session'
+import { cookieSecureOf, sessionSecretOf, setConsoleUser } from '../../../utils/session'
 import {
   SSO_STATE_COOKIE,
   exchangeCode,
@@ -25,7 +25,7 @@ export default defineEventHandler(async (event) => {
   // 不管結果如何，state cookie 都只能用一次。
   const cookie = getCookie(event, SSO_STATE_COOKIE)
   if (cookie !== undefined) {
-    deleteCookie(event, SSO_STATE_COOKIE, { path: '/', httpOnly: true, sameSite: 'lax', secure: Boolean(runtime.cookieSecure) })
+    deleteCookie(event, SSO_STATE_COOKIE, { path: '/', httpOnly: true, sameSite: 'lax', secure: cookieSecureOf(event) })
   }
 
   if (!ssoReady(config)) return fail('config')
