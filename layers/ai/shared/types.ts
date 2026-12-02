@@ -16,8 +16,8 @@ export interface AiSite {
 export interface AiSitePatch {
   status?: 'active' | 'suspended'
   quota_usd?: number
-  period_start?: string | null
-  period_end?: string | null
+  period_start?: string
+  period_end?: string
   name?: string
   customer_id?: string
 }

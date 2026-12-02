@@ -32,6 +32,10 @@ export function parsePatchBody(body: unknown): AiSitePatch {
   if (!isObj(body)) throw bad('請求內容不正確')
   const out: Record<string, unknown> = {}
   for (const f of PATCH_FIELDS) if (f in body && body[f] !== undefined) out[f] = body[f]
+  // es-ai 的 PATCH 不支援清除期間（null 會被當成沒傳），所以只接受字串
+  for (const f of ['period_start', 'period_end'] as const) {
+    if (f in out && typeof out[f] !== 'string') throw bad('期間格式不正確')
+  }
   if (Object.keys(out).length === 0) throw bad('沒有可更新的欄位')
   return out as AiSitePatch
 }

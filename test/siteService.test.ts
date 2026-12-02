@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TOKEN_RESPONSE_HEADERS, createSite, parseCreateBody, parseKeyBody, parsePatchBody, rotateSiteToken, setSiteKey, updateSite } from '../layers/ai/server/utils/siteService'
 
 const site = { site_id: 'sit', name: 'SIT', customer_id: 'es', status: 'active', quota_usd: 50, period_start: null, period_end: null, anthropic_key_last4: 'abcd', has_token: true, used_usd: 1, created_at: '' }
@@ -57,6 +57,11 @@ describe('路由輔助', () => {
     expect(() => parsePatchBody({ evil: 1 })).toThrow()
     expect(() => parsePatchBody(null)).toThrow()
   })
+  it('period 為 null 或非字串丟 400，字串照常轉送', () => {
+    expect(() => parsePatchBody({ period_end: null })).toThrow()
+    expect(() => parsePatchBody({ period_start: 5 })).toThrow()
+    expect(parsePatchBody({ period_start: '2026-12-01T00:00:00Z' })).toEqual({ period_start: '2026-12-01T00:00:00Z' })
+  })
   it('金鑰空白或非字串丟 400', () => {
     expect(() => parseKeyBody({ key: '  ' })).toThrow()
     expect(() => parseKeyBody({ key: 5 })).toThrow()
@@ -65,5 +70,25 @@ describe('路由輔助', () => {
   it('POST 欄位必須是字串', () => {
     expect(() => parseCreateBody({ site_id: 'a', name: 1, customer_id: 'x' })).toThrow()
     expect(parseCreateBody({ site_id: 'sit', name: 'N', customer_id: 'c' })).toEqual({ site_id: 'sit', name: 'N', customer_id: 'c' })
+  })
+})
+
+describe('token.post.ts 路由', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules() })
+  it('實際執行 handler：回應帶 no-store 與授權碼', async () => {
+    const headers: Record<string, string> = {}
+    const audit = vi.fn(async () => {})
+    const { assertSiteId } = await import('../layers/ai/server/utils/aiAdmin')
+    vi.stubGlobal('defineEventHandler', (h: any) => h)
+    vi.stubGlobal('requireConsoleUser', async () => ({ sub: 'u1', name: 'Les', loginAt: 0 }))
+    vi.stubGlobal('assertSiteId', assertSiteId)
+    vi.stubGlobal('getRouterParam', () => 'sit')
+    vi.stubGlobal('setResponseHeader', (_e: unknown, k: string, v: string) => { headers[k] = v })
+    vi.stubGlobal('siteDepsOf', () => ({ admin: async () => ({ token: 'esai_TOKENVALUE' }), audit, actor: { sub: 'u1', name: 'Les' }, ip: '' }))
+    const handler = (await import('../layers/ai/server/api/ai/sites/[id]/token.post')).default as any
+    const out = await handler({})
+    expect(out).toEqual({ token: 'esai_TOKENVALUE' })
+    expect(headers['Cache-Control']).toBe('no-store')
+    expect(JSON.stringify(audit.mock.calls)).not.toContain('TOKENVALUE')
   })
 })
