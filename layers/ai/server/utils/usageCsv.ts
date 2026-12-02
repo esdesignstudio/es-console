@@ -2,6 +2,7 @@
 import { createError } from 'h3'
 import type { AiSite, AiUsageMonth } from '../../shared/types'
 import type { SiteDeps } from './siteService'
+import { assertAuditReady } from './siteService'
 import { AI_SITE_ID_RE } from './aiAdmin'
 
 export interface UsageRow {
@@ -14,6 +15,9 @@ export const USAGE_CSV_HEADER = ['月份', '站台ID', '站台名稱', '客戶ID
 
 const bad = (message: string) => createError({ statusCode: 400, statusMessage: 'bad_request', message })
 
+// 文字欄位以 = + - @ Tab CR 開頭時，Excel 會當公式執行；前面補 '。數字欄位不處理。
+const text = (v: string): string => (/^[=+\-@\t\r]/.test(v) ? `'${v}` : v)
+
 const cell = (v: string | number): string => {
   const s = String(v)
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
@@ -24,11 +28,11 @@ export function buildUsageCsv(rows: UsageRow[]): string {
   for (const r of rows) {
     const u = r.usage
     lines.push([
-      r.month, r.site.site_id, r.site.name, r.site.customer_id,
+      r.month, text(r.site.site_id), text(r.site.name), text(r.site.customer_id),
       u.calls, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd.toFixed(6),
     ].map(cell).join(','))
   }
-  return '﻿' + lines.join('\r\n') + '\r\n'
+  return '\ufeff' + lines.join('\r\n') + '\r\n'
 }
 
 export function usageCsvFilename(from: string, to: string): string {
@@ -82,6 +86,7 @@ const errorCodeOf = (e: unknown): string => {
 export async function exportUsageCsv(d: SiteDeps, q: { from: unknown, to: unknown, sites: unknown }): Promise<{ filename: string, csv: string }> {
   const range = parseMonthRange(q.from, q.to)
   const wanted = parseSitesParam(q.sites)
+  await assertAuditReady(d)
   const common = { actor: d.actor, module: 'ai', action: 'usage.export' as const, ip: d.ip, target: wanted ? wanted.join(',') : '*' }
   try {
     const all = await d.admin<AiSite[]>('/sites', { method: 'GET' })

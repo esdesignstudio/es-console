@@ -2,6 +2,7 @@
 import type { H3Event } from 'h3'
 import { getRequestHeader } from 'h3'
 import { AuditEntry } from '../models/AuditEntry'
+import mongoose from 'mongoose'
 import { connectDb } from './db'
 
 export type AuditAction = 'site.create' | 'site.update' | 'site.suspend' | 'site.resume' | 'site.setKey' | 'site.rotateToken' | 'usage.export'
@@ -60,6 +61,14 @@ export function auditQuery(q: { module?: string; target?: string; actor?: string
 /** 來源 IP：nginx 帶的 X-Real-IP，沒有就用連線位址。 */
 export function requestIp(event: H3Event): string {
   return getRequestHeader(event, 'x-real-ip')?.trim() || event.node.req.socket?.remoteAddress || ''
+}
+
+/** 寫入型操作之前先確認操作紀錄的資料庫連得到（連線 + ping）；失敗就丟錯，呼叫端要擋下操作。 */
+export async function ensureAuditStore(): Promise<void> {
+  await connectDb()
+  const db = mongoose.connection.db
+  if (!db) throw new Error('audit store not connected')
+  await db.admin().ping()
 }
 
 /** 寫入失敗只記 log，不讓原本的操作失敗。 */

@@ -14,12 +14,12 @@
           <UFormField label="站台代號"><UInput :model-value="site.site_id" disabled class="w-full" /></UFormField>
           <UFormField label="名稱"><UInput v-model="form.name" class="w-full" /></UFormField>
           <UFormField label="客戶ID"><UInput v-model="form.customer_id" class="w-full" /></UFormField>
-          <UFormField label="額度（美金）"><UInput v-model.number="form.quota_usd" type="number" min="0" step="0.01" class="w-full" /></UFormField>
+          <UFormField label="額度（美金）" :error="quotaError || undefined"><UInput v-model.number="form.quota_usd" type="number" min="0" step="0.01" class="w-full" /></UFormField>
           <UFormField label="期間起日（台北）"><UInput v-model="form.start" type="date" class="w-full" /></UFormField>
           <UFormField label="期間最後一天（台北，含）"><UInput v-model="form.end" type="date" class="w-full" /></UFormField>
           <div class="flex items-center justify-between sm:col-span-2">
             <p class="text-sm text-(--ui-text-muted)">已用 {{ formatUsd(site.used_usd) }}（{{ pctText }}）；期間設定後無法清除，只能改日期。</p>
-            <UButton type="submit" label="儲存" :loading="saving" :disabled="saving || !dirty" />
+            <UButton type="submit" label="儲存" :loading="saving" :disabled="saving || !dirty || !!quotaError" />
           </div>
         </form>
       </section>
@@ -97,11 +97,19 @@ const { confirm } = useConfirm()
 const site = ref<AiSite | null>(null)
 const loading = ref(true)
 const saving = ref(false)
-const form = reactive({ name: '', customer_id: '', quota_usd: 0, start: '', end: '' })
+const form = reactive({ name: '', customer_id: '', quota_usd: 0 as number | string, start: '', end: '' })
 
 const pctText = computed(() => {
   const p = site.value ? usagePercent(site.value.used_usd, site.value.quota_usd) : null
   return p === null ? '未設額度' : `${Math.floor(p)}%`
+})
+
+// 清空欄位時 v-model.number 會給空字串；空白、非數字、負數都不能存
+const quotaError = computed(() => {
+  const raw = form.quota_usd
+  if (raw === '' || raw === null || raw === undefined || String(raw).trim() === '') return '請輸入額度'
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? '' : '額度必須是 0 以上的數字'
 })
 
 function fillForm(s: AiSite) {
@@ -140,7 +148,7 @@ async function load() {
 }
 
 async function save() {
-  if (!site.value) return
+  if (!site.value || quotaError.value) return
   let patch: AiSitePatch
   try {
     patch = buildPatch()
@@ -150,6 +158,10 @@ async function save() {
     return
   }
   if (!Object.keys(patch).length) return
+  if (patch.quota_usd === 0) {
+    const ok = await confirm({ title: '額度設為 0？', message: '額度 0 會讓站台無法呼叫 AI，確定要儲存嗎？', confirmText: '儲存', color: 'warning' })
+    if (!ok) return
+  }
   saving.value = true
   try {
     site.value = await svc.update(id.value, patch)

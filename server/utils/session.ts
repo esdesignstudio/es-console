@@ -31,6 +31,7 @@ const sessionOf = (event: H3Event) =>
     name: SESSION_NAME,
     password: sessionSecretOf(event),
     maxAge: SESSION_MAX_AGE_S,
+    sessionHeader: false, // 不接受 x-h3-session 標頭，只認 cookie
     cookie: { httpOnly: true, sameSite: 'lax', path: '/', secure: cookieSecureOf(event) },
   })
 

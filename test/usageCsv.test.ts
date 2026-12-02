@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { buildUsageCsv, monthRangeToQuery, parseMonthRange, usageCsvFilename } from '../layers/ai/server/utils/usageCsv'
 
 const u = { month: '2026-12', calls: 40, input_tokens: 1, output_tokens: 2, cache_read_tokens: 3, cache_write_tokens: 4, cost_usd: 23.0040546 }
@@ -6,12 +6,23 @@ const u = { month: '2026-12', calls: 40, input_tokens: 1, output_tokens: 2, cach
 describe('buildUsageCsv', () => {
   it('BOM、表頭、CRLF', () => {
     const csv = buildUsageCsv([{ month: '2026-12', site: { site_id: 'sit', name: 'SIT', customer_id: 'es' }, usage: u }])
-    expect(csv.startsWith('﻿月份,站台ID,站台名稱,客戶ID,呼叫次數,輸入token,輸出token,快取讀token,快取寫token,成本USD\r\n')).toBe(true)
+    expect(csv.startsWith('\ufeff月份,站台ID,站台名稱,客戶ID,呼叫次數,輸入token,輸出token,快取讀token,快取寫token,成本USD\r\n')).toBe(true)
     expect(csv).toContain('2026-12,sit,SIT,es,40,1,2,3,4,23.004055')
   })
   it('跳脫逗號、雙引號、換行', () => {
     const csv = buildUsageCsv([{ month: '2026-12', site: { site_id: 'a', name: '京站, "測試"\n二', customer_id: 'x' }, usage: u }])
     expect(csv).toContain('"京站, ""測試""\n二"')
+  })
+})
+
+describe('CSV 公式注入', () => {
+  it('文字欄位以 = + - @ Tab CR 開頭會補單引號，數字與月份不動', () => {
+    for (const bad of ['=1+1', '+1', '-1', '@SUM(A1)', '\tx', '\rx']) {
+      const csv = buildUsageCsv([{ month: '2026-12', site: { site_id: 'a', name: bad, customer_id: bad }, usage: { ...u, cost_usd: -1 } }])
+      expect(csv).toContain(`'${bad}`)
+    }
+    const csv = buildUsageCsv([{ month: '2026-12', site: { site_id: '=a', name: 'N', customer_id: 'c' }, usage: { ...u, cost_usd: 0 } }])
+    expect(csv).toContain("2026-12,'=a,N,c,40,1,2,3,4,0.000000")
   })
 })
 
@@ -56,6 +67,7 @@ describe('exportUsageCsv', () => {
           return { months: path.includes('a-site') ? [{ ...u, month: '2026-12' }, { ...u, month: '2026-11' }] : [] }
         },
         audit: async (i: any) => { audits.push(i) },
+        ensureAuditStore: async () => {},
         actor: { sub: 's', name: 'n' }, ip: '1.1.1.1',
       } as any,
     }
@@ -86,5 +98,16 @@ describe('exportUsageCsv', () => {
     const m = mk(true)
     await expect(exportUsageCsv(m.d, { from: '2026-12', to: '2026-12', sites: undefined })).rejects.toThrow()
     expect(m.audits[0]).toMatchObject({ result: 'error', errorCode: 'unreachable', target: '*' })
+  })
+})
+
+describe('exportUsageCsv：操作紀錄不可用', () => {
+  it('503 且不呼叫 es-ai、不記紀錄', async () => {
+    const { exportUsageCsv } = await import('../layers/ai/server/utils/usageCsv')
+    const admin = vi.fn(); const audit = vi.fn()
+    const d: any = { admin, audit, ensureAuditStore: async () => { throw new Error('down') }, actor: { sub: 's', name: 'n' }, ip: '' }
+    await expect(exportUsageCsv(d, { from: undefined, to: undefined, sites: undefined })).rejects.toMatchObject({ statusCode: 503, statusMessage: 'audit_unavailable' })
+    expect(admin).not.toHaveBeenCalled()
+    expect(audit).not.toHaveBeenCalled()
   })
 })
