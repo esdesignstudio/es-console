@@ -60,18 +60,19 @@ pnpm build        # 正式建置，輸出 .output/
 
 ### 第 1 步：StudioCore 登記 client（Les 或 Eason，正式站）
 
-StudioCore 需已部署支援 `allowedRoles` 的單一登入。在 `SSO_CLIENTS` 加一筆（secret 為佔位，真值另外產生、只放 StudioCore 與本機 `.env`）：
+StudioCore 需已部署支援 `allowedRoles` 的單一登入。在正式站 `SSO_CLIENTS`（JSON 陣列）裡**新增**下面這一個元素，es-tasks 等既有項目保留不動（secret 為佔位，真值另外產生、只放 StudioCore 與本機 `.env` 兩邊）：
 
 ```json
 {
-  "id": "es-console",
-  "secret": "<由 openssl rand -hex 32 產生，不要寫進文件>",
+  "clientId": "es-console",
+  "clientSecret": "<用 openssl rand -hex 32 產生，只放兩邊 .env>",
+  "name": "ES Console",
   "redirectUris": ["https://console.e-s.tw/auth/sso/callback"],
   "allowedRoles": ["admin"]
 }
 ```
 
-實際欄位名稱以 StudioCore 的 `SSO_CLIENTS` 格式為準。
+欄位名稱必須是 `clientId`／`clientSecret`（寫成 `id`／`secret` 會被 StudioCore 靜默略過）。
 
 ### 第 2 步：部署容器
 
@@ -105,8 +106,11 @@ docker network inspect es-ai-admin       # 確認 es-console-app 已加入
 
 ```bash
 sudo install -m 755 deploy/backup-mongo.sh /usr/local/bin/es-console-backup-mongo
-( crontab -l 2>/dev/null; echo '50 3 * * * /usr/local/bin/es-console-backup-mongo >> /var/log/es-console-backup.log 2>&1' ) | crontab -
+mkdir -p /srv/esapp/backups/es-console
+( crontab -l 2>/dev/null; echo '50 3 * * * /usr/local/bin/es-console-backup-mongo >> /srv/esapp/backups/es-console/backup.log 2>&1' ) | crontab -
 ```
+
+備份 log 放在備份目錄（`/var/log` 一般帳號寫不進去，導向失敗會讓 cron 靜默不執行）；目錄需先由腳本或 `mkdir -p` 建好，且設定 crontab 的使用者必須在 docker 群組（ss-admin 是）。
 
 還原：`docker compose -p es-console exec -T mongo mongorestore --archive --gzip --drop < <檔案>`。
 
