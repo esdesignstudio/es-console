@@ -68,9 +68,11 @@ StudioCore 需已部署支援 `allowedRoles` 的單一登入。在正式站 `SSO
   "clientSecret": "<用 openssl rand -hex 32 產生，只放兩邊 .env>",
   "name": "ES Console",
   "redirectUris": ["https://console.e-s.tw/auth/sso/callback"],
-  "allowedRoles": ["admin"]
+  "allowedRoles": ["admin", "user"]
 }
 ```
+
+2026-12-03 Les 決定開放一般帳號（`user`）登入，原本規格是只限 `admin`。es-console 本身不分角色（StudioCore 的 userinfo 不回傳角色），所以登入的人都能做全部操作，包括換金鑰和換發授權碼；誰做了什麼看操作紀錄。要收回時把 `allowedRoles` 改回 `["admin"]` 並重建 StudioCore 容器。
 
 欄位名稱必須是 `clientId`／`clientSecret`（寫成 `id`／`secret` 會被 StudioCore 靜默略過）。
 
@@ -123,7 +125,7 @@ mkdir -p /srv/esapp/backups/es-console
 **不要對 `sit` 站台換發授權碼或換金鑰**（會讓 SIT 斷線）。另外建一個 `console-test` 站台測試，測完暫停它。
 
 - [ ] 白名單以外的網路打開 `https://console.e-s.tw` 得到 403
-- [ ] StudioCore 一般帳號登入被拒；admin 能進
+- [ ] StudioCore 的 admin 與一般帳號都能登入（2026-12-03 起開放一般帳號）
 - [ ] 六項功能（建站台、額度、金鑰、授權碼、狀態、用量）在 `console-test` 各做一次，結果與 `deploy/admin-cli.sh get/usage`（es-ai-service）一致，每項都有操作紀錄
 - [ ] 換發授權碼只顯示一次；`docker compose -p es-console logs` 與操作紀錄裡搜不到金鑰和授權碼
 - [ ] 匯出 CSV 用 Excel 開啟，中文正常，數字與 `admin-cli.sh usage` 一致
