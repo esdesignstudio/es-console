@@ -96,8 +96,8 @@ docker network inspect es-ai-admin       # 確認 es-console-app 已加入
 ### 第 3 步：nginx、DNS、憑證（Les 用 sudo）
 
 1. DNS：`console.e-s.tw` 指到 220.135.109.247。
-2. 把 `deploy/nginx-console.conf` 放到 `/etc/nginx/sites-available/console.e-s.tw`，**把 `<LES_FIXED_IP>` 換成 Les 的固定 IP**，連到 `sites-enabled`。憑證還沒有時，先只啟用 80 的 server（443 區塊暫時註解），`sudo nginx -t && sudo systemctl reload nginx`。
-3. `sudo certbot --nginx -d console.e-s.tw`（ACME 路徑對所有人放行），完成後啟用 443 區塊與 80 轉 443。
+2. 把 `deploy/nginx-console.conf` 放到 `/etc/nginx/sites-available/console.e-s.tw`，**把 `<LES_FIXED_IP>` 換成 Les 的固定 IP**，連到 `sites-enabled`，`sudo nginx -t && sudo systemctl reload nginx`。範本一開始只聽 80、不引用憑證檔，所以憑證還沒簽也能通過 `nginx -t`。
+3. DNS 生效後 `sudo certbot --nginx -d console.e-s.tw`，選擇轉到 https。certbot 會補上 443 與憑證設定，並加一個只做轉址的 80 server（跟 ai.e-s.tw 相同）；白名單留在原本的 `location /`，不用手動改。
 4. 用白名單外的網路確認 403（見第 0 步）。
 
 ### 備份
