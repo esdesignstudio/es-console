@@ -7,7 +7,7 @@
         ref="field"
         :value="token"
         readonly
-        class="w-full rounded-md border border-(--es-border) bg-(--ui-bg-muted) px-3 py-2 font-mono text-sm"
+        class="w-full rounded-md border border-(--sc-border) bg-(--sc-surface-2) px-3 py-2 font-mono text-sm"
         @focus="($event.target as HTMLInputElement).select()"
       >
       <p v-if="copied" class="mt-2 text-sm text-(--ui-success)">已複製</p>

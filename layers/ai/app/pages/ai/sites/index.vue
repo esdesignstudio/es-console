@@ -1,52 +1,55 @@
 <!-- AI 服務 › 站台列表 -->
 <template>
-  <div class="mx-auto max-w-6xl space-y-4">
-    <div class="flex items-center justify-between">
-      <h1 class="text-xl font-bold text-(--ui-text-highlighted)">AI 服務 › 站台</h1>
-      <div class="flex gap-2">
-        <UButton icon="i-lucide-plus" label="新增站台" @click="openCreate" />
+  <div class="sc-page">
+    <div class="sc-page-head">
+      <div class="sc-page-head-left">
+        <h1 class="sc-page-title">AI 站台</h1>
+        <span class="sc-soft">{{ loading ? '' : `共 ${sites.length} 個` }}</span>
+      </div>
+      <div class="sc-page-head-actions">
         <UButton icon="i-lucide-download" variant="outline" color="neutral" label="匯出用量 CSV" @click="() => { exportOpen = true }" />
+        <UButton icon="i-lucide-plus" label="新增站台" @click="openCreate" />
       </div>
     </div>
 
-    <div class="overflow-x-auto rounded-lg border border-(--es-border) bg-(--ui-bg)">
-      <table class="w-full text-sm">
-        <thead class="bg-(--ui-bg-muted) text-left text-(--ui-text-muted)">
+    <div class="sc-table-wrap">
+      <table class="sc-table">
+        <thead>
           <tr>
-            <th class="px-3 py-2 font-medium">站台ID</th>
-            <th class="px-3 py-2 font-medium">名稱</th>
-            <th class="px-3 py-2 font-medium">客戶ID</th>
-            <th class="px-3 py-2 font-medium">狀態</th>
-            <th class="px-3 py-2 font-medium">本期已用／額度</th>
-            <th class="px-3 py-2 font-medium">期間</th>
-            <th class="px-3 py-2 font-medium">金鑰</th>
-            <th class="px-3 py-2 font-medium">授權碼</th>
+            <th>站台ID</th>
+            <th>名稱</th>
+            <th>客戶ID</th>
+            <th>狀態</th>
+            <th>本期已用／額度</th>
+            <th>期間</th>
+            <th>金鑰</th>
+            <th>授權碼</th>
           </tr>
         </thead>
         <tbody>
           <tr
             v-for="s in sites"
             :key="s.site_id"
-            class="cursor-pointer border-t border-(--es-border) hover:bg-(--ui-bg-muted)"
+            class="cursor-pointer"
             @click="navigateTo(`/ai/sites/${encodeURIComponent(s.site_id)}`)"
           >
-            <td class="px-3 py-2 font-mono">{{ s.site_id }}</td>
-            <td class="px-3 py-2">{{ s.name }}</td>
-            <td class="px-3 py-2">{{ s.customer_id }}</td>
-            <td class="px-3 py-2">
-              <UBadge :color="s.status === 'active' ? 'success' : 'neutral'" variant="subtle" :label="s.status === 'active' ? '啟用' : '暫停'" />
+            <td><span class="sc-code">{{ s.site_id }}</span></td>
+            <td class="sc-nowrap"><span class="sc-name-main">{{ s.name }}</span></td>
+            <td class="sc-soft">{{ s.customer_id || '—' }}</td>
+            <td>
+              <span class="sc-badge" :class="s.status === 'active' ? 'sc-badge-brand' : 'sc-badge-neutral'">{{ s.status === 'active' ? '啟用' : '暫停' }}</span>
             </td>
-            <td class="whitespace-nowrap px-3 py-2">
-              {{ formatUsd(s.used_usd) }}／{{ formatUsd(s.quota_usd) }}
-              <UBadge v-if="usagePercent(s.used_usd, s.quota_usd) !== null" :color="usageColor(usagePercent(s.used_usd, s.quota_usd))" variant="subtle" :label="`${Math.floor(usagePercent(s.used_usd, s.quota_usd) || 0)}%`" />
-              <span v-else class="text-(--ui-text-muted)">（未設額度）</span>
+            <td class="sc-nowrap">
+              <span class="sc-money">{{ formatUsd(s.used_usd) }}</span><span class="sc-muted">／{{ formatUsd(s.quota_usd) }}</span>
+              <span v-if="usagePercent(s.used_usd, s.quota_usd) !== null" class="sc-badge ml-2" :class="badgeClass(usageColor(usagePercent(s.used_usd, s.quota_usd)))">{{ Math.floor(usagePercent(s.used_usd, s.quota_usd) || 0) }}%</span>
+              <span v-else class="sc-muted ml-2">未設額度</span>
             </td>
-            <td class="whitespace-nowrap px-3 py-2">{{ periodText(s) }}</td>
-            <td class="px-3 py-2 font-mono">{{ s.anthropic_key_last4 ? `****${s.anthropic_key_last4}` : '未設' }}</td>
-            <td class="px-3 py-2">{{ s.has_token ? '已設' : '未設' }}</td>
+            <td class="sc-nowrap sc-soft">{{ periodText(s) }}</td>
+            <td><span v-if="s.anthropic_key_last4" class="sc-code">****{{ s.anthropic_key_last4 }}</span><span v-else class="sc-muted">未設</span></td>
+            <td><span class="sc-badge" :class="s.has_token ? 'sc-badge-brand' : 'sc-badge-neutral'">{{ s.has_token ? '已設' : '未設' }}</span></td>
           </tr>
           <tr v-if="!loading && !sites.length">
-            <td colspan="8" class="px-3 py-8 text-center text-(--ui-text-muted)">尚無站台</td>
+            <td colspan="8" class="py-8 text-center sc-soft">尚無站台</td>
           </tr>
         </tbody>
       </table>
@@ -79,6 +82,7 @@ import type { AiSite } from '../../../../shared/types'
 import { formatUsd, periodFromApi, usageColor, usagePercent } from '../../../utils/aiDates'
 
 const svc = useAiSites()
+const badgeClass = (c: 'success' | 'warning' | 'error') => ({ success: 'sc-badge-brand', warning: 'sc-badge-amber', error: 'sc-badge-rose' })[c]
 const sites = ref<AiSite[]>([])
 const loading = ref(true)
 const exportOpen = ref(false)

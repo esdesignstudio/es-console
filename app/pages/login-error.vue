@@ -1,10 +1,13 @@
 <!-- 登入失敗／已登出的說明頁（公開，不需要登入）。 -->
 <template>
-  <div class="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-4 p-6 text-center">
-    <UIcon :name="code === 'logout' ? 'i-lucide-circle-check' : 'i-lucide-circle-alert'" class="size-10 text-primary" />
-    <h1 class="text-xl font-bold">{{ code === 'logout' ? '已登出' : '無法登入' }}</h1>
-    <p class="text-(--ui-text-muted)">{{ message }}</p>
-    <UButton v-if="code !== 'denied'" label="使用 StudioCore 登入" icon="i-lucide-log-in" external to="/auth/sso/start" />
+  <div class="login-shell">
+    <div class="login-card">
+      <div class="login-brand">ES CONSOLE</div>
+      <UIcon :name="code === 'logout' ? 'i-lucide-circle-check' : 'i-lucide-circle-alert'" class="login-icon" :class="code === 'logout' ? 'is-ok' : 'is-err'" />
+      <h1 class="login-title">{{ code === 'logout' ? '已登出' : '無法登入' }}</h1>
+      <p class="sc-soft">{{ message }}</p>
+      <UButton v-if="code !== 'denied'" block label="使用 StudioCore 登入" icon="i-lucide-log-in" external to="/auth/sso/start" />
+    </div>
   </div>
 </template>
 
@@ -23,3 +26,18 @@ const message = computed(() => MESSAGES[code.value] ?? MESSAGES.provider!)
 
 useHead({ title: '登入 - ES Console' })
 </script>
+
+<style scoped>
+.login-shell { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--sc-space-7); background: var(--sc-canvas); }
+.login-card {
+  width: 100%; max-width: 24rem;
+  display: flex; flex-direction: column; align-items: center; gap: var(--sc-space-5); text-align: center;
+  padding: var(--sc-space-10) var(--sc-space-9);
+  background: var(--sc-surface); border: 1px solid var(--sc-border); border-radius: var(--sc-radius-lg); box-shadow: var(--sc-shadow-md);
+}
+.login-brand { font-size: 1.5rem; font-weight: 700; color: var(--sc-text); }
+.login-icon { width: 2.25rem; height: 2.25rem; }
+.login-icon.is-ok { color: var(--color-brand-600); }
+.login-icon.is-err { color: var(--sc-rose); }
+.login-title { font-size: var(--sc-fs-2xl); font-weight: 600; color: var(--sc-text); margin: 0; }
+</style>

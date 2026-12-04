@@ -1,84 +1,97 @@
 <!-- AI 服務 › 站台詳細 -->
 <template>
-  <div class="mx-auto max-w-4xl space-y-6">
-    <div class="flex items-center gap-3">
-      <UButton to="/ai/sites" icon="i-lucide-arrow-left" variant="ghost" color="neutral" label="站台列表" />
-      <h1 class="text-xl font-bold text-(--ui-text-highlighted)">{{ site?.name || id }}</h1>
-      <UBadge v-if="site" :color="site.status === 'active' ? 'success' : 'neutral'" variant="subtle" :label="site.status === 'active' ? '啟用' : '暫停'" />
+  <div class="sc-page">
+    <div class="sc-page-head">
+      <div class="sc-page-head-left">
+        <NuxtLink to="/ai/sites" class="sc-page-head-icon-btn" title="站台列表" aria-label="站台列表"><UIcon name="i-lucide-arrow-left" /></NuxtLink>
+        <h1 class="sc-page-title">{{ site?.name || id }}</h1>
+        <span v-if="site" class="sc-code">{{ site.site_id }}</span>
+        <span v-if="site" class="sc-badge" :class="site.status === 'active' ? 'sc-badge-brand' : 'sc-badge-neutral'">{{ site.status === 'active' ? '啟用' : '暫停' }}</span>
+      </div>
     </div>
 
-    <template v-if="site">
-      <section class="space-y-3 rounded-lg border border-(--es-border) bg-(--ui-bg) p-4">
-        <h2 class="font-semibold">基本資料</h2>
-        <form class="grid gap-3 sm:grid-cols-2" @submit.prevent="save">
+    <div v-if="site" class="site-grid">
+      <section class="sc-card">
+        <div class="sc-card-head"><h2 class="sc-card-title">基本資料</h2></div>
+        <form class="sc-card-body grid gap-4 sm:grid-cols-2" @submit.prevent="save">
           <UFormField label="站台代號"><UInput :model-value="site.site_id" disabled class="w-full" /></UFormField>
           <UFormField label="名稱"><UInput v-model="form.name" class="w-full" /></UFormField>
           <UFormField label="客戶ID"><UInput v-model="form.customer_id" class="w-full" /></UFormField>
           <UFormField label="額度（美金）" :error="quotaError || undefined"><UInput v-model.number="form.quota_usd" type="number" min="0" step="0.01" class="w-full" /></UFormField>
           <UFormField label="期間起日（台北）"><UInput v-model="form.start" type="date" class="w-full" /></UFormField>
           <UFormField label="期間最後一天（台北，含）"><UInput v-model="form.end" type="date" class="w-full" /></UFormField>
-          <div class="flex items-center justify-between sm:col-span-2">
-            <p class="text-sm text-(--ui-text-muted)">已用 {{ formatUsd(site.used_usd) }}（{{ pctText }}）；期間設定後無法清除，只能改日期。</p>
+          <div class="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
+            <p class="sc-soft">已用 <span class="sc-money">{{ formatUsd(site.used_usd) }}</span>（{{ pctText }}）；期間設定後無法清除，只能改日期。</p>
             <UButton type="submit" label="儲存" :loading="saving" :disabled="saving || !dirty || !!quotaError" />
           </div>
         </form>
       </section>
 
-      <section class="space-y-2 rounded-lg border border-(--es-border) bg-(--ui-bg) p-4">
-        <h2 class="font-semibold">狀態</h2>
-        <UButton
-          :color="site.status === 'active' ? 'warning' : 'success'"
-          variant="outline"
-          :icon="site.status === 'active' ? 'i-lucide-pause' : 'i-lucide-play'"
-          :label="site.status === 'active' ? '暫停站台' : '恢復站台'"
-          @click="toggleStatus"
-        />
-      </section>
+      <div class="site-side">
+        <section class="sc-card">
+          <div class="sc-card-head"><h2 class="sc-card-title">狀態</h2></div>
+          <div class="sc-card-body">
+            <UButton
+              :color="site.status === 'active' ? 'warning' : 'success'"
+              variant="outline"
+              :icon="site.status === 'active' ? 'i-lucide-pause' : 'i-lucide-play'"
+              :label="site.status === 'active' ? '暫停站台' : '恢復站台'"
+              @click="toggleStatus"
+            />
+          </div>
+        </section>
 
-      <section class="space-y-2 rounded-lg border border-(--es-border) bg-(--ui-bg) p-4">
-        <h2 class="font-semibold">Anthropic 金鑰</h2>
-        <p class="text-sm">目前：<span class="font-mono">{{ site.anthropic_key_last4 ? `****${site.anthropic_key_last4}` : '未設' }}</span></p>
-        <form v-if="keyOpen" class="flex gap-2" autocomplete="off" @submit.prevent="submitKey">
-          <UInput v-model="keyInput" type="password" autocomplete="new-password" placeholder="貼上新的金鑰" class="flex-1" />
-          <UButton type="submit" label="送出" :loading="keySaving" :disabled="!keyInput.trim() || keySaving" />
-          <UButton variant="ghost" color="neutral" label="取消" @click="closeKey" />
-        </form>
-        <UButton v-else variant="outline" color="neutral" icon="i-lucide-key-round" label="設定金鑰" @click="() => { keyOpen = true }" />
-      </section>
+        <section class="sc-card">
+          <div class="sc-card-head"><h2 class="sc-card-title">Anthropic 金鑰</h2></div>
+          <div class="sc-card-body space-y-3">
+            <p class="sc-soft">目前：<span v-if="site.anthropic_key_last4" class="sc-code">****{{ site.anthropic_key_last4 }}</span><span v-else>未設</span></p>
+            <form v-if="keyOpen" class="flex flex-wrap gap-2" autocomplete="off" @submit.prevent="submitKey">
+              <UInput v-model="keyInput" type="password" autocomplete="new-password" placeholder="貼上新的金鑰" class="min-w-0 flex-1" />
+              <UButton type="submit" label="送出" :loading="keySaving" :disabled="!keyInput.trim() || keySaving" />
+              <UButton variant="ghost" color="neutral" label="取消" @click="closeKey" />
+            </form>
+            <UButton v-else variant="outline" color="neutral" icon="i-lucide-key-round" label="設定金鑰" @click="() => { keyOpen = true }" />
+          </div>
+        </section>
 
-      <section class="space-y-2 rounded-lg border border-(--es-border) bg-(--ui-bg) p-4">
-        <h2 class="font-semibold">授權碼</h2>
-        <p class="text-sm">目前：{{ site.has_token ? '已設' : '未設' }}（授權碼只會在換發時顯示一次）</p>
-        <UButton variant="outline" color="warning" icon="i-lucide-refresh-cw" label="換發授權碼" @click="rotate" />
-      </section>
+        <section class="sc-card">
+          <div class="sc-card-head"><h2 class="sc-card-title">授權碼</h2></div>
+          <div class="sc-card-body space-y-3">
+            <p class="sc-soft">目前：<span class="sc-badge" :class="site.has_token ? 'sc-badge-brand' : 'sc-badge-neutral'">{{ site.has_token ? '已設' : '未設' }}</span>　授權碼只會在換發時顯示一次。</p>
+            <UButton variant="outline" color="warning" icon="i-lucide-refresh-cw" label="換發授權碼" @click="rotate" />
+          </div>
+        </section>
+      </div>
 
-      <section class="space-y-2 rounded-lg border border-(--es-border) bg-(--ui-bg) p-4">
-        <div class="flex flex-wrap items-end gap-3">
-          <h2 class="mr-auto font-semibold">每月用量</h2>
-          <UFormField label="起"><UInput v-model="uFrom" type="month" /></UFormField>
-          <UFormField label="迄"><UInput v-model="uTo" type="month" /></UFormField>
-          <UButton variant="outline" color="neutral" label="查詢" @click="loadUsage" />
+      <section class="sc-card site-usage">
+        <div class="sc-card-head flex-wrap">
+          <h2 class="sc-card-title">每月用量</h2>
+          <div class="flex flex-wrap items-end gap-2">
+            <UFormField label="起"><UInput v-model="uFrom" type="month" /></UFormField>
+            <UFormField label="迄"><UInput v-model="uTo" type="month" /></UFormField>
+            <UButton variant="outline" color="neutral" label="查詢" @click="loadUsage" />
+          </div>
         </div>
         <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead class="text-left text-(--ui-text-muted)">
+          <table class="sc-table">
+            <thead>
               <tr>
-                <th class="py-1 pr-3 font-medium">月份</th><th class="pr-3 font-medium">呼叫次數</th><th class="pr-3 font-medium">輸入 token</th>
-                <th class="pr-3 font-medium">輸出 token</th><th class="pr-3 font-medium">快取讀 token</th><th class="pr-3 font-medium">快取寫 token</th><th class="font-medium">成本 USD</th>
+                <th>月份</th><th class="sc-th-right">呼叫次數</th><th class="sc-th-right">輸入 token</th>
+                <th class="sc-th-right">輸出 token</th><th class="sc-th-right">快取讀 token</th><th class="sc-th-right">快取寫 token</th><th class="sc-th-right">成本 USD</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="m in months" :key="m.month" class="border-t border-(--es-border)">
-                <td class="py-1 pr-3">{{ m.month }}</td><td class="pr-3">{{ m.calls }}</td><td class="pr-3">{{ m.input_tokens }}</td>
-                <td class="pr-3">{{ m.output_tokens }}</td><td class="pr-3">{{ m.cache_read_tokens }}</td><td class="pr-3">{{ m.cache_write_tokens }}</td><td>{{ formatUsd(m.cost_usd) }}</td>
+              <tr v-for="m in months" :key="m.month">
+                <td>{{ m.month }}</td><td class="sc-td-right sc-num">{{ m.calls }}</td><td class="sc-td-right sc-num">{{ m.input_tokens }}</td>
+                <td class="sc-td-right sc-num">{{ m.output_tokens }}</td><td class="sc-td-right sc-num">{{ m.cache_read_tokens }}</td><td class="sc-td-right sc-num">{{ m.cache_write_tokens }}</td><td class="sc-td-right sc-money">{{ formatUsd(m.cost_usd) }}</td>
               </tr>
-              <tr v-if="!months.length"><td colspan="7" class="py-4 text-center text-(--ui-text-muted)">沒有用量</td></tr>
+              <tr v-if="!months.length"><td colspan="7" class="py-6 text-center sc-soft">沒有用量</td></tr>
             </tbody>
           </table>
         </div>
       </section>
-    </template>
-    <p v-else-if="!loading" class="text-(--ui-text-muted)">找不到這個站台。</p>
+    </div>
+    <p v-else-if="!loading" class="sc-soft">找不到這個站台。</p>
 
     <AiTokenRevealDialog v-model="newToken" />
   </div>
@@ -261,3 +274,12 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
 onMounted(load)
 useHead({ title: computed(() => `${id.value} - AI 站台 - ES Console`) })
 </script>
+
+<style scoped>
+.site-grid { display: grid; gap: var(--sc-space-7); grid-template-columns: minmax(0, 1fr); }
+.site-side { display: flex; flex-direction: column; gap: var(--sc-space-7); }
+@media (min-width: 1100px) {
+  .site-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+  .site-usage { grid-column: 1 / -1; }
+}
+</style>

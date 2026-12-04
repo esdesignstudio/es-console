@@ -8,6 +8,7 @@ ES 對外服務的內部管理台。Nuxt 4.5.2 + @nuxt/ui ~4.7.1，`ssr: false`�
 - 密鑰（ADMIN_TOKEN、SESSION_SECRET、SSO_CLIENT_SECRET 等）只放伺服器端 `runtimeConfig`，由 `NUXT_*` 環境變數帶入。不能寫進程式、回應、log、操作紀錄或錯誤訊息。`.env` 不進版控，範本在 `.env.example`。
 - Anthropic 金鑰值與授權碼值不能進 log、操作紀錄、CSV。
 - 操作紀錄只能新增，不提供修改、刪除。
+- 外觀跟 studio-core、臘腸狗後台一致：`app/assets/css/main.css` 的 `--sc-*` token 與 `.sc-*` class 從 es-tasks（整理自 studio-core）移植，`app.config.ts` 的主題同 es-tasks；外框、側欄照 studio-core 的 `layouts/default.vue`、`AppSidebar.vue`。新頁面用 `.sc-page`／`.sc-page-head`／`.sc-table`／`.sc-card`／`.sc-badge-*`，不要另外用 Tailwind 自訂顏色。
 
 ## 架構：核心 + layer
 - 核心（外框、登入、操作紀錄）在 `app/`、`server/`。

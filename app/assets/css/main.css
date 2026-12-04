@@ -1,9 +1,341 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
 
+/* ── Fonts ── */
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ──────────────────────────────────────────────
+   Studio Core design tokens (Sausage CMS / fresh green)
+   Base: --brand-hue 142, compact Linear style
+   從 es-tasks 的 main.css 移植（es-tasks 從 studio-core 整理，已移除 shadcn 殘留）；改顏色時三邊一起改。
+   ────────────────────────────────────────────── */
 :root {
-  --es-topbar-h: 3.25rem;
-  --es-sidebar-w: 14rem;
-  --es-border: var(--ui-border);
+  --brand-hue: 142;
+
+  /* ── Global scale factor (one value scales the whole UI) ── */
+  --sc-scale: 1.15;
+
+  /* ── Font sizes (all scaled, rem on 16px root) ── */
+  --sc-fs-2xs:  calc(0.656rem * var(--sc-scale));  /* 10.5px — tiny label */
+  --sc-fs-xs:   calc(0.719rem * var(--sc-scale));  /* 11.5px — badge / sub-label */
+  --sc-fs-sm:   calc(0.781rem * var(--sc-scale));  /* 12.5px — form label */
+  --sc-fs-base: calc(0.8125rem * var(--sc-scale)); /* 13px — table / row-btn */
+  --sc-fs-md:   calc(0.875rem * var(--sc-scale));  /* 14px — body */
+  --sc-fs-lg:   calc(0.9375rem * var(--sc-scale)); /* 15px */
+  --sc-fs-xl:   calc(1rem * var(--sc-scale));      /* 16px — page title */
+  --sc-fs-2xl:  calc(1.125rem * var(--sc-scale));  /* 18px */
+  --sc-fs-3xl:  calc(1.25rem * var(--sc-scale));   /* 20px */
+  --sc-fs-4xl:  calc(1.375rem * var(--sc-scale));  /* 22px — stat big */
+  --sc-fs-5xl:  calc(1.625rem * var(--sc-scale));  /* 26px */
+
+  /* ── Component heights ── */
+  --sc-h-btn-sm:   calc(1.625rem * var(--sc-scale));  /* 26px */
+  --sc-h-btn:      calc(1.875rem * var(--sc-scale));  /* 30px */
+  --sc-h-btn-lg:   calc(2.125rem * var(--sc-scale));  /* 34px */
+  --sc-h-input:    calc(1.875rem * var(--sc-scale));  /* 30px */
+  --sc-h-nav:      calc(1.75rem * var(--sc-scale));   /* 28px */
+  --sc-h-badge:    calc(1.25rem * var(--sc-scale));   /* 20px */
+  --sc-h-row-btn:  calc(1.5rem * var(--sc-scale));    /* 24px */
+  --sc-h-topbar:   calc(3.0625rem * var(--sc-scale)); /* 49px */
+
+  /* ── Spacing (0.25rem / 4px step) ── */
+  --sc-space-1: calc(0.25rem * var(--sc-scale));    /* 4px */
+  --sc-space-2: calc(0.375rem * var(--sc-scale));   /* 6px */
+  --sc-space-3: calc(0.5rem * var(--sc-scale));     /* 8px */
+  --sc-space-4: calc(0.625rem * var(--sc-scale));   /* 10px */
+  --sc-space-5: calc(0.75rem * var(--sc-scale));    /* 12px */
+  --sc-space-6: calc(0.875rem * var(--sc-scale));   /* 14px */
+  --sc-space-7: calc(1rem * var(--sc-scale));       /* 16px */
+  --sc-space-8: calc(1.25rem * var(--sc-scale));    /* 20px */
+  --sc-space-9: calc(1.5rem * var(--sc-scale));     /* 24px */
+  --sc-space-10: calc(2rem * var(--sc-scale));      /* 32px */
+
+  /* ── Fixed layout widths (NOT scaled) ── */
+  --sc-sidebar-w-expanded: 14.5rem;  /* 232px (es-tasks: named so the mobile drawer keeps it while collapsed) */
+  --sc-sidebar-w: var(--sc-sidebar-w-expanded);
+  --sc-sidebar-w-collapsed: 3.5rem;  /* 56px */
+
+  /* Warm neutrals */
+  --sc-canvas:    oklch(0.985 0.003 90);
+  --sc-surface:   #ffffff;
+  --sc-surface-2: oklch(0.975 0.003 90);
+  --sc-surface-3: oklch(0.96 0.003 90);
+  --sc-border:    oklch(0.92 0.003 90);
+  --sc-border-2:  oklch(0.88 0.004 90);
+  --sc-text:      oklch(0.22 0.005 90);
+  --sc-text-2:    oklch(0.42 0.006 90);
+  --sc-text-3:    oklch(0.58 0.006 90);
+  --sc-text-4:    oklch(0.72 0.005 90);
+
+  /* Status */
+  --sc-amber:     oklch(0.75 0.14 75);
+  --sc-amber-bg:  oklch(0.97 0.04 75);
+  --sc-rose:       oklch(0.56 0.22 24.97);
+  --sc-rose-bg:    oklch(0.97 0.03 24.97);
+  --sc-rose-text:  oklch(0.56 0.22 24.97);
+  --sc-sky:       oklch(0.62 0.15 235);
+  --sc-sky-bg:    oklch(0.97 0.03 235);
+  --sc-violet:    oklch(0.58 0.18 295);
+  --sc-violet-bg: oklch(0.97 0.03 295);
+
+  /* Radius & shadow */
+  --sc-radius:    0.375rem;  /* 6px */
+  --sc-radius-lg: 0.5rem;    /* 8px */
+  --sc-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04);
+  --sc-shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.06), 0 2px 4px -1px rgb(0 0 0 / 0.04);
+  --sc-shadow-lg: 0 12px 32px -6px rgb(0 0 0 / 0.08), 0 4px 8px -2px rgb(0 0 0 / 0.04);
 }
-body { background: var(--ui-bg); color: var(--ui-text); }
+
+/* ──────────────────────────────────────────────
+   Dark mode: only color tokens change; sizes/spacing stay
+   ────────────────────────────────────────────── */
+.dark {
+  --sc-canvas:    oklch(0.13 0.005 90);
+  --sc-surface:   oklch(0.17 0.005 90);
+  --sc-surface-2: oklch(0.15 0.005 90);
+  --sc-surface-3: oklch(0.21 0.006 90);
+  --sc-border:    oklch(0.26 0.006 90);
+  --sc-border-2:  oklch(0.31 0.007 90);
+  --sc-text:      oklch(0.93 0.003 90);
+  --sc-text-2:    oklch(0.76 0.004 90);
+  --sc-text-3:    oklch(0.58 0.005 90);
+  --sc-text-4:    oklch(0.44 0.005 90);
+
+  /* Brand: 50/100 = dark soft bg, 200/300 = mid-green border, 600/700 = brighter text */
+  --color-brand-50:  oklch(0.22 0.05 142);
+  --color-brand-100: oklch(0.26 0.07 142);
+  --color-brand-200: oklch(0.34 0.09 142);
+  --color-brand-300: oklch(0.44 0.12 142);
+  --color-brand-600: oklch(0.64 0.18 142);
+  --color-brand-700: oklch(0.72 0.17 142);
+
+  --sc-amber:     oklch(0.80 0.14 75);
+  --sc-amber-bg:  oklch(0.22 0.04 75);
+  --sc-rose:      oklch(0.72 0.20 24.97);
+  --sc-rose-bg:   oklch(0.20 0.05 24.97);
+  --sc-rose-text: oklch(0.78 0.18 24.97);
+  --sc-sky:       oklch(0.75 0.15 235);
+  --sc-sky-bg:    oklch(0.20 0.04 235);
+  --sc-violet:    oklch(0.72 0.18 295);
+  --sc-violet-bg: oklch(0.20 0.05 295);
+
+  --sc-shadow-sm: 0 0.0625rem 0.125rem rgb(0 0 0 / 0.20);
+  --sc-shadow-md: 0 0.25rem 0.75rem -0.125rem rgb(0 0 0 / 0.30), 0 0.125rem 0.25rem -0.0625rem rgb(0 0 0 / 0.20);
+  --sc-shadow-lg: 0 0.75rem 2rem -0.375rem rgb(0 0 0 / 0.40), 0 0.25rem 0.5rem -0.125rem rgb(0 0 0 / 0.25);
+}
+
+/* Third-party chart vars (only if nuxt-charts / Unovis is added) */
+html.dark {
+  --vis-axis-grid-color: var(--sc-border);
+  --vis-axis-tick-color: var(--sc-border);
+  --vis-axis-domain-color: var(--sc-border);
+  --vis-axis-tick-label-color: var(--sc-text-3);
+  --vis-axis-label-color: var(--sc-text-2);
+}
+
+/* ── Brand OKLCH palette (Tailwind 4 @theme → bg-brand-500 etc.) ── */
+@theme {
+  --color-brand-50:  oklch(0.97 0.03 142);
+  --color-brand-100: oklch(0.94 0.06 142);
+  --color-brand-200: oklch(0.88 0.11 142);
+  --color-brand-300: oklch(0.80 0.15 142);
+  --color-brand-400: oklch(0.72 0.17 142);
+  --color-brand-500: oklch(0.64 0.18 142);
+  --color-brand-600: oklch(0.56 0.17 142);
+  --color-brand-700: oklch(0.48 0.14 142);
+  --color-brand-800: oklch(0.40 0.11 142);
+  --color-brand-900: oklch(0.32 0.08 142);
+  --color-brand-950: oklch(0.24 0.05 142);
+
+  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+
+  --color-primary: var(--color-brand-600);
+}
+
+html, body {
+  font-family: var(--font-sans);
+  font-feature-settings: 'cv11', 'ss01';
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-size: var(--sc-fs-md);
+  line-height: 1.45;
+}
+
+/* Replaces the removed shadcn base layer (same visual result, token-driven) */
+@layer base {
+  * { border-color: var(--sc-border); }
+  body { background-color: var(--sc-canvas); color: var(--sc-text); }
+  /* Tailwind v4 preflight dropped pointer cursor on buttons (CMS main.css) */
+  button:not(:disabled), [role="button"]:not(:disabled), summary { cursor: pointer; }
+}
+
+/* Page transition */
+.page-enter-active, .page-leave-active { transition: all 0.2s ease-in-out; }
+.page-enter-from { opacity: 0; transform: translateY(20px); }
+.page-leave-to   { opacity: 0; transform: translateY(-10px); }
+.page-enter-to, .page-leave-from { opacity: 1; transform: translateY(0); }
+
+/* ──────────────────────────────────────────────
+   SC shared utilities (prefix sc- avoids Tailwind / Nuxt UI clashes)
+   ────────────────────────────────────────────── */
+.sc-muted { color: var(--sc-text-4); font-size: var(--sc-fs-sm); }
+.sc-soft { color: var(--sc-text-3); font-size: var(--sc-fs-base); }
+.sc-num { font-size: var(--sc-fs-base); color: var(--sc-text); font-variant-numeric: tabular-nums; }
+.sc-code {
+  display: inline-block; padding: 2px 6px;
+  font-family: var(--font-mono), 'JetBrains Mono Variable', ui-monospace, monospace;
+  font-size: var(--sc-fs-xs); background: var(--sc-surface-3); color: var(--sc-text-2); border-radius: 4px;
+}
+.sc-name-cell { display: inline-flex; align-items: center; gap: var(--sc-space-2); }
+.sc-name-main { font-weight: 500; color: var(--sc-text); font-size: var(--sc-fs-base); }
+.sc-nowrap { white-space: nowrap; }
+.sc-name-sub { font-size: var(--sc-fs-xs); color: var(--sc-text-3); white-space: nowrap; }
+
+/* Badge */
+.sc-badge {
+  display: inline-flex; align-items: center; height: var(--sc-h-badge);
+  padding: 0 var(--sc-space-3); border-radius: 999px;
+  font-size: var(--sc-fs-xs); font-weight: 500; white-space: nowrap;
+}
+.sc-badge-brand   { background: var(--color-brand-50); color: var(--color-brand-700); }
+.sc-badge-neutral { background: var(--sc-surface-3); color: var(--sc-text-2); }
+.sc-badge-amber   { background: var(--sc-amber-bg); color: oklch(0.45 0.12 75); }
+.sc-badge-rose    { background: var(--sc-rose-bg); color: var(--sc-rose-text); }
+.sc-badge-sky     { background: var(--sc-sky-bg); color: oklch(0.42 0.12 235); }
+.sc-badge-violet  { background: var(--sc-violet-bg); color: oklch(0.42 0.15 295); }
+.dark .sc-badge-amber  { color: oklch(0.82 0.14 75); }
+.dark .sc-badge-sky    { color: oklch(0.78 0.14 235); }
+.dark .sc-badge-violet { color: oklch(0.78 0.16 295); }
+
+/* Page shell & sticky page header */
+.sc-page { display: flex; flex-direction: column; gap: var(--sc-space-6); }
+.sc-page-head {
+  position: sticky; top: var(--sc-h-topbar); z-index: 20;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sc-space-5);
+  min-height: calc(52px * var(--sc-scale));
+  margin: calc(-1 * var(--es-page-pad, var(--sc-space-8))) calc(-1 * var(--es-page-pad, var(--sc-space-8))) 0;
+  padding: var(--sc-space-4) var(--es-page-pad, var(--sc-space-8));
+  background: color-mix(in srgb, var(--sc-surface) 92%, transparent);
+  border-bottom: 1px solid var(--sc-border);
+  backdrop-filter: saturate(180%) blur(8px);
+}
+.sc-page-head-left { display: flex; align-items: center; gap: var(--sc-space-4); min-width: 0; }
+.sc-page-title {
+  font-size: var(--sc-fs-xl); font-weight: 600; letter-spacing: -0.01em;
+  color: var(--sc-text); margin: 0; white-space: nowrap;
+}
+.sc-page-head-actions { display: flex; align-items: center; gap: var(--sc-space-3); flex-shrink: 0; }
+.sc-page-head-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: var(--sc-h-btn); height: var(--sc-h-btn); border-radius: var(--sc-radius);
+  color: var(--sc-text-3); background: transparent; border: none; cursor: pointer;
+  transition: background 120ms, color 120ms;
+}
+.sc-page-head-icon-btn:hover { background: var(--sc-surface-3); color: var(--sc-text); }
+
+/* Row action buttons */
+.sc-row-actions { display: inline-flex; align-items: center; gap: var(--sc-space-2); justify-content: flex-end; flex-wrap: nowrap; white-space: nowrap; }
+.sc-row-btn {
+  height: var(--sc-h-row-btn); padding: 0 var(--sc-space-3);
+  font-size: var(--sc-fs-xs); font-weight: 500; line-height: 1; white-space: nowrap; flex-shrink: 0;
+  border-radius: var(--sc-radius); background: var(--sc-surface-3); color: var(--sc-text-2);
+  border: none; cursor: pointer; transition: background 120ms, color 120ms;
+}
+.sc-row-btn:hover { background: var(--sc-border); color: var(--sc-text); }
+.sc-row-btn-brand { background: var(--color-brand-50); color: var(--color-brand-700); }
+.sc-row-btn-brand:hover { background: var(--color-brand-100); color: var(--color-brand-800); }
+
+.sc-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.625rem; height: 1.625rem; border: none; border-radius: var(--sc-radius);
+  background: transparent; color: var(--sc-text-3); cursor: pointer;
+  transition: background 120ms, color 120ms; flex-shrink: 0;
+}
+.sc-icon-btn:hover { background: var(--sc-surface-3); color: var(--sc-text); }
+.sc-icon-btn.is-danger:hover { color: var(--sc-rose); }
+.sc-icon-btn svg { width: 0.8125rem; height: 0.8125rem; }
+
+/* Sticky left action column */
+.sc-table thead th.sc-th-left:first-child,
+.sc-table thead th:first-child:has(> .sc-th-left),
+.sc-table td.sc-cell-actions,
+.sc-table td:has(.sc-row-actions-left) {
+  position: sticky; left: 0; background: var(--sc-surface); z-index: 2;
+  box-shadow: 4px 0 6px -4px rgb(0 0 0 / 0.06); width: 1px; white-space: nowrap;
+}
+.sc-table thead th.sc-th-left:first-child,
+.sc-table thead th:first-child:has(> .sc-th-left) { background: var(--sc-surface-2); z-index: 3; }
+.sc-table tr:hover td.sc-cell-actions,
+.sc-table tr:hover td:has(.sc-row-actions-left) { background: var(--sc-surface-2); }
+
+/* Money / right-aligned */
+.sc-th-right, .sc-td-right { text-align: right; }
+.sc-money {
+  font-family: var(--font-mono), 'JetBrains Mono Variable', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums; font-size: var(--sc-fs-base); color: var(--sc-text);
+}
+.sc-money-brand { color: var(--color-brand-700); }
+.sc-money-amber { color: oklch(0.45 0.12 75); }
+.sc-money-rose  { color: var(--sc-rose-text); }
+.sc-money-muted { color: var(--sc-text-4); }
+
+/* Table */
+.sc-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--sc-fs-base); }
+.sc-table thead th {
+  text-align: left; font-weight: 500; font-size: var(--sc-fs-xs); color: var(--sc-text-3);
+  text-transform: uppercase; letter-spacing: 0.04em;
+  padding: var(--sc-space-4) var(--sc-space-6);
+  background: var(--sc-surface-2); border-bottom: 1px solid var(--sc-border); white-space: nowrap;
+}
+.sc-table tbody td {
+  padding: var(--sc-space-4) var(--sc-space-6); border-bottom: 1px solid var(--sc-border);
+  color: var(--sc-text); vertical-align: middle;
+}
+.sc-table tbody tr:last-child td { border-bottom: none; }
+.sc-table tbody tr:hover td { background: var(--sc-surface-2); }
+
+/* Nuxt UI primary scale → brand */
+:root {
+  --ui-primary: var(--color-brand-600);
+  --ui-color-primary-50:  var(--color-brand-50);
+  --ui-color-primary-100: var(--color-brand-100);
+  --ui-color-primary-200: var(--color-brand-200);
+  --ui-color-primary-300: var(--color-brand-300);
+  --ui-color-primary-400: var(--color-brand-400);
+  --ui-color-primary-500: var(--color-brand-500);
+  --ui-color-primary-600: var(--color-brand-600);
+  --ui-color-primary-700: var(--color-brand-700);
+  --ui-color-primary-800: var(--color-brand-800);
+  --ui-color-primary-900: var(--color-brand-900);
+  --ui-color-primary-950: var(--color-brand-950);
+}
+
+/* Sidebar collapsed (set by useSidebarCollapsed on <html data-sidebar="collapsed">) */
+:root[data-sidebar="collapsed"] { --sc-sidebar-w: var(--sc-sidebar-w-collapsed); }
+
+/* ──────────────────────────────────────────────
+   es-console 補充（沿用 es-tasks 的做法）
+   ────────────────────────────────────────────── */
+/* Nuxt UI 的 error 用 --sc-rose（Tailwind rose-500 對白底只有 3.75:1） */
+:root { --ui-error: var(--sc-rose); --sc-focus-ring: 0 0 0 3px oklch(0.88 0.11 142 / 0.35); }
+.dark { --ui-error: var(--sc-rose); }
+
+/* 卡片（站台頁的分區）：SC 的白底＋細框＋6px 圓角 */
+.sc-card {
+  background: var(--sc-surface);
+  border: 1px solid var(--sc-border);
+  border-radius: var(--sc-radius-lg);
+  box-shadow: var(--sc-shadow-sm);
+}
+.sc-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sc-space-4);
+  padding: var(--sc-space-5) var(--sc-space-7);
+  border-bottom: 1px solid var(--sc-border);
+}
+.sc-card-title { font-size: var(--sc-fs-lg); font-weight: 600; color: var(--sc-text); margin: 0; }
+.sc-card-body { padding: var(--sc-space-7); }
+.sc-table-wrap { overflow-x: auto; background: var(--sc-surface); border: 1px solid var(--sc-border); border-radius: var(--sc-radius-lg); }

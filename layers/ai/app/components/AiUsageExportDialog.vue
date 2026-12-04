@@ -8,7 +8,7 @@
           <UFormField label="結束月份" class="flex-1"><UInput v-model="to" type="month" class="w-full" /></UFormField>
         </div>
         <UFormField label="站台" :hint="selected.length ? `已選 ${selected.length} 個` : '預設全部'">
-          <div class="max-h-48 space-y-1 overflow-y-auto rounded-md border border-(--es-border) p-2">
+          <div class="max-h-48 space-y-1 overflow-y-auto rounded-md border border-(--sc-border) p-2">
             <label v-for="s in sites" :key="s.site_id" class="flex items-center gap-2 text-sm">
               <input v-model="selected" type="checkbox" :value="s.site_id">
               <span>{{ s.name || s.site_id }}</span>
