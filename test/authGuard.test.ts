@@ -29,4 +29,10 @@ describe('authDecision', () => {
     expect(authDecision('/login-errors', false)).toBe('login')
     expect(authDecision('/_nuxtx/a', false)).toBe('login')
   })
+  it('Figma 外掛 API 不用 session（handler 自己驗 Bearer token），其他工具 API 照樣要登入', () => {
+    expect(authDecision('/api/figma-plugin/exchange', false)).toBe('allow')
+    expect(authDecision('/api/figma-plugin/captures/x/draw?pluginVersion=3.0.0', false)).toBe('allow')
+    expect(authDecision('/api/figma-pluginx', false)).toBe('unauthorized')
+    expect(authDecision('/api/tools/figma-plugin/link-code', false)).toBe('unauthorized')
+  })
 })

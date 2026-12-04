@@ -1,6 +1,6 @@
 # es-console
 
-ES 對外服務的內部管理台（Nuxt 4 + @nuxt/ui，純前端 SPA + Nitro 伺服器端 API）。模組：AI（管理 es-ai 的站台、額度、金鑰、授權碼與用量匯出）、工具（SEO 檢查，2026-12-04 從 studio-core 搬來）。架構與規則見 `CLAUDE.md`，設計見 es-ai-service 的 `docs/superpowers/specs/2026-12-02-es-console-design.md`。
+ES 對外服務的內部管理台（Nuxt 4 + @nuxt/ui，純前端 SPA + Nitro 伺服器端 API）。模組：AI（管理 es-ai 的站台、額度、金鑰、授權碼與用量匯出）、工具（SEO 檢查、網頁轉 Figma，2026-12-04 從 studio-core 搬來）。架構與規則見 `CLAUDE.md`，設計見 es-ai-service 的 `docs/superpowers/specs/2026-12-02-es-console-design.md`。
 
 > **正式環境的每一步都要 Les 同意後才做**（動 ss-uat、nginx、DNS、憑證、StudioCore 正式站都一樣）。本文件只是步驟，不是授權。密碼、金鑰、授權碼的值不寫進任何文件、log 或 commit。
 
@@ -41,6 +41,10 @@ pnpm build        # 正式建置，輸出 .output/
 | `NUXT_PUBLIC_ORIGIN` | `https://console.e-s.tw`（決定 redirect_uri） |
 | `NUXT_COOKIE_SECURE` | 正式環境不要設（預設 true）；本機 http 跑正式 build 才設 `false` |
 | `NUXT_MONGODB_URI` | compose 內為 `mongodb://mongo:27017/es_console` |
+| `BROWSER_TOKEN` | 網頁轉 Figma 瀏覽器 sidecar 的 token（`openssl rand -hex 24`）；compose 串成 `NUXT_FIGMA_CAPTURE_BROWSER_WS` |
+| `NUXT_FIGMA_PLUGIN_SECRET` | Figma 外掛 token 簽章金鑰，至少 32 字元；換掉所有外掛都要重新連結 |
+| `FIGMA_CAPTURE_ENABLED` | 網頁轉 Figma 總開關，出口封鎖驗證通過後才設 `true` |
+| `NUXT_FIGMA_CAPTURE_RETENTION_DAYS` | 擷取保留天數，預設 90 |
 
 `DEV_FAKE_LOGIN` 只給本機 `pnpm dev`，正式 `.env` 不要放。
 
@@ -115,6 +119,22 @@ mkdir -p /srv/esapp/backups/es-console
 備份 log 放在備份目錄（`/var/log` 一般帳號寫不進去，導向失敗會讓 cron 靜默不執行）；目錄需先由腳本或 `mkdir -p` 建好，且設定 crontab 的使用者必須在 docker 群組（ss-admin 是）。
 
 還原：`docker compose -p es-console exec -T mongo mongorestore --archive --gzip --drop < <檔案>`。
+
+### 網頁轉 Figma（2026-12-04 從 studio-core 搬來）
+
+多了 `browser`（browserless Chromium）容器與 `es-console-uploads` volume（擷取檔）。**開總開關前**要在 ss-uat 做 sidecar 出口封鎖（Les 用 sudo，指令在 `deploy/browser-egress.sh` 開頭），並驗證：
+
+```bash
+# 連內網、host 應該逾時；連外網應該成功
+docker exec es-console-browser-1 node -e "fetch('http://192.168.50.1').then(()=>console.log('BAD'),e=>console.log('blocked',e.cause?.code))"
+docker exec es-console-browser-1 node -e "fetch('https://e-s.tw').then(r=>console.log('ok',r.status))"
+```
+
+nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `client_max_body_size`，見 `deploy/nginx-console.conf` 開頭說明。
+
+外掛原始碼在 `figma-plugin/`（獨立 package，不進 Docker image）。發新版：改 `figma-plugin/src` → 版本號兩處一起改（`figma-plugin/src/api.ts` 的 `PLUGIN_VERSION`、`layers/tools/server/utils/figmaCapture/pluginVersion.ts`）→ `pnpm --dir figma-plugin install && pnpm --dir figma-plugin run pack:zip` → commit 產出的 `layers/tools/public/downloads/es-html-to-figma.zip`。
+
+擷取檔備份：不在 Mongo 備份裡；擷取可以重做，所以只備份 Mongo。
 
 ### 更新
 

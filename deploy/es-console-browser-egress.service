@@ -1,0 +1,12 @@
+[Unit]
+Description=es-console 網頁轉 Figma 瀏覽器 sidecar 出口封鎖
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/es-console-browser-egress.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

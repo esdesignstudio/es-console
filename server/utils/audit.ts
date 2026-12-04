@@ -5,7 +5,7 @@ import { AuditEntry } from '../models/AuditEntry'
 import mongoose from 'mongoose'
 import { connectDb } from './db'
 
-export type AuditAction = 'site.create' | 'site.update' | 'site.suspend' | 'site.resume' | 'site.setKey' | 'site.rotateToken' | 'usage.export' | 'seo.deleteHistory'
+export type AuditAction = 'site.create' | 'site.update' | 'site.suspend' | 'site.resume' | 'site.setKey' | 'site.rotateToken' | 'usage.export' | 'seo.deleteHistory' | 'figma.deleteCapture' | 'figma.revokeToken'
 
 export interface AuditInput {
   actor: { sub: string; name: string }

@@ -25,6 +25,8 @@ FROM node:${NODE_VERSION}-alpine AS runtime
 RUN apk add --no-cache tini
 WORKDIR /app
 COPY --from=build --chown=node:node /app/.output ./.output
+# 網頁轉 Figma 的擷取檔目錄（compose 掛 named volume；先建好並交給 node，新 volume 才會是 node 可寫）
+RUN mkdir -p /app/uploads && chown node:node /app/uploads
 ENV NODE_ENV=production \
     NITRO_HOST=0.0.0.0 \
     NITRO_PORT=3000 \

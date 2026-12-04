@@ -6,10 +6,18 @@ services:
     build: .
     ports: ['127.0.0.1:9650:3000']   # 只綁 loopback，由同機 nginx 代理
     env_file: .env
-    networks: [default, es-ai-admin]  # es-ai-admin：連 http://es-ai-1:9091（es-ai 管理 API）
-    depends_on: [mongo]
+    environment:
+      # 網頁轉 Figma：擷取用瀏覽器 sidecar（BROWSER_TOKEN 寫在 .env）
+      - NUXT_FIGMA_CAPTURE_BROWSER_WS=ws://browser:3000?token=${BROWSER_TOKEN:-}
+      # 總開關：ss-uat 的 sidecar 出口封鎖驗證通過前保持 false（CLAUDE.md「網頁轉 Figma」）
+      - NUXT_FIGMA_CAPTURE_ENABLED=${FIGMA_CAPTURE_ENABLED:-false}
+      - NUXT_PUBLIC_FIGMA_CAPTURE_ENABLED=${FIGMA_CAPTURE_ENABLED:-false}
+    volumes:
+      - es-console-uploads:/app/uploads   # 網頁轉 Figma 的擷取檔（uploads/figma-captures/<id>/）
+    networks: [default, es-ai-admin, es-console-browser-net]  # es-ai-admin：連 http://es-ai-1:9091（es-ai 管理 API）
+    depends_on: [mongo, browser]
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 1g
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
     logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
@@ -19,6 +27,24 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+
+  # 網頁轉 Figma 用的無頭 Chromium（版本固定，跟 studio-core 原本用的一樣）。不對外開 port，
+  # 只在 es-console-browser-net 上跟 app 互通。上線前 host 必須做出口封鎖（deploy/browser-egress.sh）。
+  browser:
+    image: ghcr.io/browserless/chromium:v2.57.3
+    restart: unless-stopped
+    environment:
+      - TOKEN=${BROWSER_TOKEN:-}
+      - CONCURRENT=1
+      - QUEUED=5
+      - TIMEOUT=150000   # 每筆擷取一條連線：兩個 viewport 各 60 秒 + 開關 context 的餘裕
+    mem_limit: 2g
+    cpus: 1.5
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+    networks:
+      es-console-browser-net:
+        # IP 固定：出口封鎖只針對這個來源，不會誤擋同網段的 app
+        ipv4_address: 172.31.251.10
 
   mongo:
     image: mongo:7
@@ -31,7 +57,14 @@ services:
 
 volumes:
   es-console-mongo:
+  es-console-uploads:
 
 networks:
+  es-console-browser-net:
+    driver: bridge
+    # subnet 寫死：deploy/browser-egress.sh 的 iptables 規則以它為準（改這裡要一起改）
+    ipam:
+      config:
+        - subnet: 172.31.251.0/24
   es-ai-admin:
     external: true   # es-ai 的管理網路（es-ai 容器別名 es-ai-1／es-ai-2）；本專案只加入，不建立

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>never network idle</title>
+  <style>body { margin: 0; font-family: sans-serif; } section { height: 1200px; }</style>
+</head>
+<body>
+  <section><h1 id="title">永遠不會網路閒置</h1></section>
+  <script>
+    // 同時掛著 4 條永不回應的 long-poll，斷了就重開：networkidle2（≤2 條連線 500ms）永遠等不到
+    function poll(i) {
+      fetch('/hang?i=' + i + '&t=' + Date.now()).catch(() => {}).finally(() => setTimeout(() => poll(i), 50))
+    }
+    for (let i = 0; i < 4; i++) poll(i)
+  </script>
+</body>
+</html>

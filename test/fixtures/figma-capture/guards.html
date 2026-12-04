@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>network guards</title>
+</head>
+<body>
+  <p id="ws">pending</p>
+  <p id="rtc">pending</p>
+  <p id="sw">pending</p>
+  <script>
+    const set = (id, v) => { document.getElementById(id).textContent = v }
+    try { new WebSocket('ws://127.0.0.1:9/'); set('ws', 'ws-open') } catch (e) { set('ws', 'ws-blocked') }
+    try { new RTCPeerConnection(); set('rtc', 'rtc-open') } catch (e) { set('rtc', 'rtc-blocked') }
+    if (!navigator.serviceWorker) set('sw', 'sw-unavailable')
+    else navigator.serviceWorker.register('/sw.js').then(() => set('sw', 'sw-open'), () => set('sw', 'sw-blocked'))
+  </script>
+</body>
+</html>

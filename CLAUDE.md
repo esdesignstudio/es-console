@@ -8,6 +8,7 @@ ES 對外服務的內部管理台。Nuxt 4.5.2 + @nuxt/ui ~4.7.1，`ssr: false`�
 - 密鑰（ADMIN_TOKEN、SESSION_SECRET、SSO_CLIENT_SECRET 等）只放伺服器端 `runtimeConfig`，由 `NUXT_*` 環境變數帶入。不能寫進程式、回應、log、操作紀錄或錯誤訊息。`.env` 不進版控，範本在 `.env.example`。
 - Anthropic 金鑰值與授權碼值不能進 log、操作紀錄、CSV。
 - 操作紀錄只能新增，不提供修改、刪除。
+- 網頁轉 Figma（`layers/tools`，2026-12-04 從 studio-core 搬來，細節見 studio-core 的 CLAUDE.md「網頁轉 Figma」）：總開關 `FIGMA_CAPTURE_ENABLED`，**ss-uat 的 sidecar 出口封鎖（`deploy/browser-egress.sh`）驗證通過前不能開**。`/api/figma-plugin/*` 給外掛用，不走 session、不驗 Origin（`authGuard`、`originGuard` 放行），每個 handler 自己驗 Bearer 外掛 token；nginx 對外開放這個路徑。console 沒有使用者資料庫與角色：外掛 token 記 SSO 的 sub 與名字、擷取只有建立者能刪、帳號停用時要手動撤銷他的外掛 token。
 - 工具（`layers/tools`）對外抓網頁一律經過 `layers/tools/server/utils/ssrf.ts`：送出前 `assertPublicUrl`、連線時 `publicOnlyLookup`，每次轉址都重查。console 跟 es-ai 同主機，不能讓工具連到內網或本機。本機要測 localhost 頁面才設 `TOOLS_ALLOW_PRIVATE=1`（production 無效）。
 - 外觀跟 studio-core、臘腸狗後台一致：`app/assets/css/main.css` 的 `--sc-*` token 與 `.sc-*` class 從 es-tasks（整理自 studio-core）移植，`app.config.ts` 的主題同 es-tasks；外框、側欄照 studio-core 的 `layouts/default.vue`、`AppSidebar.vue`。新頁面用 `.sc-page`／`.sc-page-head`／`.sc-table`／`.sc-card`／`.sc-badge-*`，不要另外用 Tailwind 自訂顏色。
 

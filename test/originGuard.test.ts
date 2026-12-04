@@ -42,3 +42,8 @@ it('parseOrigin', () => {
   expect(parseOrigin('')).toBeNull()
   expect(parseOrigin('ftp://x')).toBeNull()
 })
+
+it('Figma 外掛 API（Origin: null）不驗來源；其他寫入 API 照驗', () => {
+  expect(isOriginAllowed({ method: 'POST', path: '/api/figma-plugin/exchange', origin: 'null', secFetchSite: 'cross-site', expectedOrigin: 'https://console.e-s.tw' })).toBe(true)
+  expect(isOriginAllowed({ method: 'POST', path: '/api/tools/figma-plugin/link-code', origin: 'null', secFetchSite: 'cross-site', expectedOrigin: 'https://console.e-s.tw' })).toBe(false)
+})

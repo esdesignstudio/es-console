@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>split text</title>
+  <style>
+    body { margin: 0; font-family: sans-serif; width: 1200px; }
+    h1, h2 { font-size: 40px; line-height: 1.2; margin: 0 0 24px; }
+    .word { display: inline-block; position: relative; }
+    .char { display: inline-block; transform: translate(0px, 4px); }
+    .-line { display: flex; }
+    .-char { white-space: pre; transform: translateY(2px); }
+    #nav { display: flex; gap: 16px; }
+    #nav a { display: block; color: #111; text-decoration: none; }
+    .digit { display: inline-block; overflow: hidden; height: 20px; vertical-align: top; }
+    .digit b { display: block; height: 20px; }
+    .column { display: block; transform: translateY(-20px); }
+    .column span { display: block; height: 20px; }
+    #pager { display: flex; gap: 8px; }
+    #pager a { color: #111; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <!-- GSAP SplitText（type: words, chars）：字包 div、字元包 span，都是 inline-block -->
+  <h2 id="gsap"><div class="word"><span class="char">H</span><span class="char">e</span><span class="char">l</span><span class="char">l</span><span class="char">o</span></div> <div class="word"><span class="char">s</span><span class="char">p</span><span class="char">l</span><span class="char">i</span><span class="char">t</span></div> <div class="word"><span class="char">w</span><span class="char">o</span><span class="char">r</span><span class="char">l</span><span class="char">d</span></div></h2>
+  <!-- 逐行 flex、逐字 div（flex item 是 block）的拆字標題；全形逗號用負 margin 收字距；外層 section overflow:hidden 但沒裁到標題 -->
+  <section style="overflow: hidden"><h1 id="lines"><div class="-line"><div class="-char">威</div><div class="-char">脅</div><div class="-char" style="margin-left: -2px">，</div><div class="-char">情</div><div class="-char">資</div></div><div class="-line"><div class="-char">領</div><div class="-char">航</div><div class="-char">者</div><div class="-char"> </div><div class="-char">A</div><div class="-char">B</div></div></h1></section>
+  <!-- 不該合併：多字的 block 連結、會裁切的數字滾輪、用 gap 拉開的單字元連結 -->
+  <nav id="nav"><a href="#a">首頁</a><a href="#b">關於</a></nav>
+  <p id="ticker"><span class="digit"><span class="column"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span></span></span></p>
+  <nav id="pager"><a href="#1">1</a><a href="#2">2</a><a href="#3">3</a></nav>
+  <p id="counter"><span class="digit"><b>0</b><b>1</b><b>2</b></span><span class="digit"><b>0</b><b>1</b><b>2</b></span></p>
+</body>
+</html>

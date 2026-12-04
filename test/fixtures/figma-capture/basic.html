@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>figma-capture basic fixture</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Helvetica, Arial, sans-serif; color: #1f2937; background: #f8fafc; }
+    .site-header { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 16px 32px; background: #ffffff; border-bottom: 1px solid #e5e7eb; }
+    .site-header nav { display: flex; gap: 16px; }
+    .site-header nav a { color: #2563eb; text-decoration: none; }
+    .logo { display: flex; align-items: center; gap: 8px; font-weight: 700; color: #0f172a; }
+    .logo svg { width: 24px; height: 24px; color: #e11d48; }
+    main { max-width: 1200px; margin: 0 auto; padding: 32px 16px; }
+    .intro h1 { position: relative; margin: 0 0 16px; padding-top: 12px; font-size: 40px; line-height: 48px; }
+    .intro h1::before { content: ''; position: absolute; top: 0; left: 0; width: 64px; height: 4px; background: #e11d48; }
+    .grow-title { position: relative; margin: 0 0 16px; padding-bottom: 8px; font-size: 24px; }
+    .grow-title::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; background: #2563eb; animation: grow .6s both; }
+    @keyframes grow { from { width: 0; } to { width: 64px; } }
+    .intro p { font-size: 18px; line-height: 28px; }
+    .intro p a { color: #2563eb; text-decoration: underline; }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 32px; }
+    .card { position: relative; padding: 16px; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); }
+    .card img { display: block; width: 100%; height: 120px; object-fit: cover; border-radius: 8px; }
+    .card h3 { margin: 12px 0 4px; font-size: 20px; }
+    .badge { position: absolute; top: 8px; right: 8px; padding: 2px 8px; background: #e11d48; color: #ffffff; font-size: 12px; border-radius: 999px; }
+    .pattern { height: 80px; margin-top: 32px; background-image: url('images/pattern.png'); background-repeat: repeat; }
+    .spacer { height: 900px; }
+    .lazy-section img { display: block; width: 320px; height: 200px; }
+    .aos-box { margin-top: 32px; padding: 24px; background: #fef3c7; opacity: 0; transform: translateY(40px); transition: opacity .6s, transform .6s; }
+    .aos-box.aos-animate { opacity: 1; transform: none; }
+    .carousel { position: relative; width: 600px; height: 200px; margin-top: 32px; overflow: hidden; }
+    .carousel .track { display: flex; width: 1800px; }
+    .carousel .slide { flex: 0 0 600px; height: 200px; display: flex; align-items: center; justify-content: center; font-size: 32px; color: #ffffff; }
+    .slide-1 { background: #3b82f6; } .slide-2 { background: #10b981; } .slide-3 { background: #f59e0b; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .spinner { width: 48px; height: 48px; margin: 32px 0; border: 4px solid #cbd5e1; border-top-color: #2563eb; border-radius: 50%; animation: spin 1.2s linear infinite; }
+    .arr-icon path { fill: currentColor; }
+    #arrow { color: #fff; width: 1.05em; height: 1em; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="logo">
+      <svg id="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" fill="currentColor"/></svg>
+      <span class="arr-btn" style="display:inline-block;font-size:20px;color:#fff"><svg id="arrow" class="arr-icon" style="transform:rotate(90deg)" width="1.05em" height="1em" viewBox="0 0 21 20"><g fill="none"><path d="M17 10L16 9L11 13L11 3L10 3L10 13L5 9L4 10L10 17Z" fill="#323232"></path></g></svg></span>
+      <span>Fixture</span>
+    </div>
+    <nav><a href="#a">關於</a><a href="#b">服務</a><a href="#c">聯絡</a></nav>
+  </header>
+
+  <main>
+    <div id="dn" data-name="價格區塊" style="width:40px;height:40px;background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==)">價格</div>
+    <section class="intro">
+      <h1>標題文字 Heading</h1>
+      <h2 id="grow" class="grow-title">動態底線標題</h2>
+      <p id="mixed">這是一段 <strong>粗體強調</strong> 與 <a href="#more">內文連結</a> 混合的段落。</p>
+    </section>
+
+    <section class="cards">
+      <article class="card">
+        <span class="badge">NEW</span>
+        <img src="images/card.png" alt="card 1">
+        <h3>卡片一</h3>
+        <p>卡片說明文字。</p>
+      </article>
+      <article class="card">
+        <img src="images/card.png" alt="card 2">
+        <h3>卡片二</h3>
+        <p>卡片說明文字。</p>
+      </article>
+      <article class="card">
+        <img src="images/card.png" alt="card 3">
+        <h3>卡片三</h3>
+        <p>卡片說明文字。</p>
+      </article>
+    </section>
+
+    <div class="pattern"></div>
+    <div class="spacer"></div>
+
+    <section class="lazy-section">
+      <img id="lazy" src="images/lazy.webp" loading="lazy" alt="lazy">
+    </section>
+
+    <div id="aos" class="aos-box" data-aos="fade-up" data-aos-delay="100">進場動畫區塊</div>
+
+    <div id="carousel" class="carousel">
+      <div class="track">
+        <div class="slide slide-1">Slide 1</div>
+        <div class="slide slide-2">Slide 2</div>
+        <div class="slide slide-3">Slide 3</div>
+      </div>
+    </div>
+
+    <div id="spinner" class="spinner"></div>
+
+    <img id="blocked-img" src="http://blocked.test/x.png" alt="blocked" style="display:block;width:16px;height:16px">
+    <iframe id="frame" srcdoc="<p>iframe</p>" style="display:block;width:200px;height:100px;border:0"></iframe>
+    <div style="position:relative">
+      <canvas id="cv2d" width="120" height="60" style="display:block"></canvas>
+      <div id="cv-cover" style="position:absolute;left:0;top:0;width:40px;height:60px;background:#0000ff"></div>
+    </div>
+    <canvas id="cvgl" width="120" height="60" style="display:block"></canvas>
+  </main>
+  <script>
+    { const c = document.getElementById('cv2d').getContext('2d'); c.fillStyle = '#e0244a'; c.fillRect(0, 0, 120, 60) }
+    { const gl = document.getElementById('cvgl').getContext('webgl'); if (gl) { gl.clearColor(0.9, 0.1, 0.3, 1); gl.clear(gl.COLOR_BUFFER_BIT) } }
+  </script>
+
+  <script>
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e.isIntersecting) { e.target.classList.add('aos-animate'); io.unobserve(e.target) }
+      }
+    })
+    document.querySelectorAll('[data-aos]').forEach(el => io.observe(el))
+  </script>
+<h1 id="gradtext" style="margin:0;font-size:36px;line-height:50px;font-weight:700"><span style="background:linear-gradient(90deg,#409b54,#00a8b4);-webkit-background-clip:text;background-clip:text;color:transparent">自然的事</span><br>需要更多人一起做</h1>
+</body>
+</html>

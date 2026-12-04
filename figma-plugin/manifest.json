@@ -1,0 +1,20 @@
+{
+  "name": "ES 網頁轉 Figma",
+  "id": "es-html-to-figma",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "dist/ui.html",
+  "editorType": [
+    "figma"
+  ],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": [
+      "https://console.e-s.tw"
+    ],
+    "devAllowedDomains": [
+      "http://localhost:3061"
+    ],
+    "reasoning": "從 ES Console 下載擷取資料與圖片"
+  }
+}

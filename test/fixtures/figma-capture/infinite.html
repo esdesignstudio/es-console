@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>infinite scroll</title>
+  <style>
+    body { margin: 0; font-family: sans-serif; }
+    .block { height: 1000px; border-bottom: 1px solid #ccc; }
+  </style>
+</head>
+<body>
+  <main id="feed"><div class="block">0</div><div class="block">1</div></main>
+  <script>
+    // 每次接近底部就再加一段，永遠捲不到底
+    let n = 2
+    window.addEventListener('scroll', () => {
+      if (window.scrollY + window.innerHeight * 2 > document.documentElement.scrollHeight) {
+        for (let i = 0; i < 3; i++) {
+          const d = document.createElement('div')
+          d.className = 'block'
+          d.textContent = String(n++)
+          document.getElementById('feed').appendChild(d)
+        }
+      }
+    })
+  </script>
+</body>
+</html>

@@ -3,6 +3,8 @@
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 // 會寫操作紀錄的 GET：不能被跨站頁面觸發（避免匯出紀錄被灌水）。
 const SENSITIVE_GET = new Set(['/api/ai/usage.csv'])
+// Figma 外掛的 API：從 Figma 的 iframe 呼叫（Origin 是 'null'），只認 Bearer 外掛 token、不讀 cookie，沒有 CSRF 問題。
+const BEARER_ONLY_PREFIX = '/api/figma-plugin/'
 
 export interface OriginCheckInput {
   method: string
@@ -27,6 +29,7 @@ export function parseOrigin(value: unknown): string | null {
 export function isOriginAllowed(i: OriginCheckInput): boolean {
   const pathname = i.path.split(/[?#]/)[0] ?? ''
   if (pathname !== '/api' && !pathname.startsWith('/api/')) return true
+  if (pathname.startsWith(BEARER_ONLY_PREFIX)) return true
   const method = i.method.toUpperCase()
   if (SAFE_METHODS.has(method)) {
     if (!SENSITIVE_GET.has(pathname)) return true

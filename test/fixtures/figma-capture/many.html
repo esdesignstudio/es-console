@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>many</title>
+<style>
+  body { margin: 0; font-family: sans-serif; }
+  #frames { display: flex; flex-wrap: wrap; gap: 4px; }
+  #frames iframe { width: 40px; height: 30px; border: 0; }
+  #bgs { display: flex; flex-wrap: wrap; }
+  #bgs div { width: 4px; height: 4px; background-size: cover; }
+</style>
+</head>
+<body>
+<div id="frames"></div>
+<div id="bgs"></div>
+<script>
+  const frames = document.getElementById('frames')
+  for (let i = 0; i < 55; i++) {
+    const f = document.createElement('iframe')
+    f.srcdoc = '<body style="margin:0;background:#c00"></body>'
+    frames.appendChild(f)
+  }
+  const bgs = document.getElementById('bgs')
+  for (let i = 0; i < 1510; i++) {
+    const d = document.createElement('div')
+    const svg = "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1' data-n='" + i + "'/>"
+    d.style.backgroundImage = 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")'
+    bgs.appendChild(d)
+  }
+</script>
+</body>
+</html>

@@ -9,7 +9,8 @@ const PUBLIC_EXACT = new Set([
   '/auth/dev-login',
   '/favicon.ico',
 ])
-const PUBLIC_PREFIX = ['/_nuxt/']
+// /api/figma-plugin/：Figma 外掛的 API（工具模組），不用 cookie，每個 handler 自己驗 Bearer 外掛 token。
+const PUBLIC_PREFIX = ['/_nuxt/', '/api/figma-plugin/']
 
 export type AuthDecision = 'allow' | 'login' | 'unauthorized'
 
