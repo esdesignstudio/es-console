@@ -6,6 +6,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'site.setKey': '設定 Anthropic 金鑰',
   'site.rotateToken': '換發授權碼',
   'usage.export': '匯出用量',
+  'seo.deleteHistory': '刪除 SEO 檢查紀錄',
 }
 
 export const actionLabel = (a: string): string => ACTION_LABELS[a] ?? a

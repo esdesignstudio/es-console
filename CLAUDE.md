@@ -8,11 +8,12 @@ ES 對外服務的內部管理台。Nuxt 4.5.2 + @nuxt/ui ~4.7.1，`ssr: false`�
 - 密鑰（ADMIN_TOKEN、SESSION_SECRET、SSO_CLIENT_SECRET 等）只放伺服器端 `runtimeConfig`，由 `NUXT_*` 環境變數帶入。不能寫進程式、回應、log、操作紀錄或錯誤訊息。`.env` 不進版控，範本在 `.env.example`。
 - Anthropic 金鑰值與授權碼值不能進 log、操作紀錄、CSV。
 - 操作紀錄只能新增，不提供修改、刪除。
+- 工具（`layers/tools`）對外抓網頁一律經過 `layers/tools/server/utils/ssrf.ts`：送出前 `assertPublicUrl`、連線時 `publicOnlyLookup`，每次轉址都重查。console 跟 es-ai 同主機，不能讓工具連到內網或本機。本機要測 localhost 頁面才設 `TOOLS_ALLOW_PRIVATE=1`（production 無效）。
 - 外觀跟 studio-core、臘腸狗後台一致：`app/assets/css/main.css` 的 `--sc-*` token 與 `.sc-*` class 從 es-tasks（整理自 studio-core）移植，`app.config.ts` 的主題同 es-tasks；外框、側欄照 studio-core 的 `layouts/default.vue`、`AppSidebar.vue`。新頁面用 `.sc-page`／`.sc-page-head`／`.sc-table`／`.sc-card`／`.sc-badge-*`，不要另外用 Tailwind 自訂顏色。
 
 ## 架構：核心 + layer
 - 核心（外框、登入、操作紀錄）在 `app/`、`server/`。
-- 每個服務模組是一個 Nuxt layer，放在 `layers/<id>/`（目前只有 `layers/ai`），在根目錄 `nuxt.config.ts` 的 `extends` 登記。
+- 每個服務模組是一個 Nuxt layer，放在 `layers/<id>/`（目前有 `layers/ai`、`layers/tools`），在根目錄 `nuxt.config.ts` 的 `extends` 登記。
 - layer 自己帶頁面（`app/pages/<id>/...`）、API（`server/api/<id>/...`）、工具。核心不 import layer 的程式碼。
 - layer 在自己的 `app.config.ts` 加 `consoleModules` 項目（型別 `ConsoleModule`，見 `app/utils/nav.ts`）來出現在側欄；陣列會與核心合併，`navGroups()` 依 `order` 排序，「系統」群組固定最後。
 - 注意：Nuxt 4 的核心 `app.config.ts` 在 `app/` 底下；layer 只要有 `app/` 目錄，srcDir 就是 `layers/<id>/app/`，所以 layer 的 `app.config.ts` 也放 `layers/<id>/app/app.config.ts`（放 layer 根目錄不會被讀到）。
