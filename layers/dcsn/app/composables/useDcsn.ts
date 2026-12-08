@@ -1,4 +1,4 @@
-import type { ConnectionView, ConsentRequestView, DropView, SchemaPlanView, SiteCreateInput, SitePatchInput, SiteView } from '../../shared/types'
+import type { ConnectionView, ConsentRequestView, DropView, SchemaBackupView, SchemaPlanView, SiteCreateInput, SitePatchInput, SiteView, SnapshotListItem, SnapshotListPage, SnapshotRestoreResult } from '../../shared/types'
 
 // 臘腸狗站台管理的 API 呼叫（打 console 自己的 /api/dcsn/*）。
 export function useDcsn() {
@@ -25,6 +25,11 @@ export function useDcsn() {
     getPlan: (planId: string) => api<SchemaPlanView>(`/api/dcsn/plans/${enc(planId)}`),
     approvePlan: (planId: string) => api<SchemaPlanView>(`/api/dcsn/plans/${enc(planId)}/approve`, { method: 'POST' }),
     rejectPlan: (planId: string) => api<SchemaPlanView>(`/api/dcsn/plans/${enc(planId)}/reject`, { method: 'POST' }),
+    listSnapshots: (page: number) => api<SnapshotListPage>('/api/dcsn/snapshots', { query: { page } }),
+    getSnapshot: (id: string) => api<SnapshotListItem & { before: unknown }>(`/api/dcsn/snapshots/${enc(id)}`),
+    restoreSnapshot: (id: string, body: { publish: boolean, confirmChanged?: boolean }) =>
+      api<SnapshotRestoreResult>(`/api/dcsn/snapshots/${enc(id)}/restore`, { method: 'POST', body }),
+    listSchemaBackups: () => api<SchemaBackupView[]>('/api/dcsn/schema-backups'),
     restoreSchemaBackup: (backupId: string) => api<{ restored: true, backupId: string, currentBackupId: string | null }>(`/api/dcsn/schema-backups/${enc(backupId)}/restore`, { method: 'POST' }),
   }
 }

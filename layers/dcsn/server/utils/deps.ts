@@ -109,7 +109,8 @@ export function mongoDraftMarkRepo(): DraftMarkRepo {
 const snapshotOf = (r: any): SnapshotDoc => ({
   id: String(r._id), siteId: r.siteId, kind: r.kind, contentId: r.contentId, itemId: r.itemId ?? '', lang: r.lang,
   action: r.action, before: r.before ?? null, actor: { sub: r.actor?.sub ?? '', name: r.actor?.name ?? '' },
-  afterVersion: r.afterVersion ?? null, createdAt: r.createdAt,
+  afterVersion: r.afterVersion ?? null, restoredAt: r.restoredAt ?? null,
+  restoredBy: r.restoredBy?.sub ? { sub: r.restoredBy.sub, name: r.restoredBy.name ?? '' } : null, createdAt: r.createdAt,
 })
 
 export function mongoSnapshotRepo(): SnapshotRepo {
@@ -128,6 +129,16 @@ export function mongoSnapshotRepo(): SnapshotRepo {
       await connectDb()
       const r = await ContentSnapshot.findById(id).lean()
       return r ? snapshotOf(r) : null
+    },
+    async list({ siteId, skip, limit }) {
+      await connectDb()
+      const rows = await ContentSnapshot.find(siteId ? { siteId } : {}).select('-before').sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean()
+      return rows.map((r) => { const { before: _b, ...rest } = snapshotOf(r); return rest })
+    },
+    async markRestored(id, by, at) {
+      if (!mongoose.isValidObjectId(id)) return
+      await connectDb()
+      await ContentSnapshot.updateOne({ _id: id }, { $set: { restoredAt: at, restoredBy: by } })
     },
   }
 }

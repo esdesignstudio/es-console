@@ -132,9 +132,13 @@ export function memSnapshotRepo(): SnapshotRepo & { rows: SnapshotDoc[] } {
   const m = createMemRepo<SnapshotDoc>('snap')
   return {
     rows: m.rows,
-    insert: async doc => m.insert({ ...doc, afterVersion: null, createdAt: new Date() }),
+    insert: async doc => m.insert({ ...doc, afterVersion: null, restoredAt: null, restoredBy: null, createdAt: new Date() }),
     setAfterVersion: async (id, version) => { m.update(id, { afterVersion: version }) },
     findById: async id => m.find(r => r.id === id),
+    list: async ({ siteId, skip, limit }) => m.filter(r => !siteId || r.siteId === siteId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(skip, skip + limit)
+      .map(({ before: _b, ...rest }) => rest),
+    markRestored: async (id, by, at) => { m.update(id, { restoredAt: at, restoredBy: by }) },
   }
 }
 

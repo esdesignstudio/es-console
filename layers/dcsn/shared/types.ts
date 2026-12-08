@@ -111,3 +111,37 @@ export interface SchemaBackupView {
   actorName: string
   createdAt: string
 }
+
+/** 內容快照清單的一列（不含內容全文）。 */
+export interface SnapshotListItem {
+  id: string
+  siteId: string
+  siteKey: string
+  siteName: string
+  kind: 'single' | 'collection'
+  contentId: string
+  itemId: string
+  lang: string
+  action: 'write' | 'publish' | 'create'
+  actorName: string
+  createdAt: string
+  restored: boolean
+  restoredAt: string | null
+  restoredByName: string
+  afterVersion: number | null
+}
+
+export interface SnapshotListPage {
+  page: number
+  pageSize: number
+  hasMore: boolean
+  items: SnapshotListItem[]
+}
+
+/** 還原前的差異：目前的內容（有草稿看草稿）與快照要還原的內容。 */
+export interface SnapshotRestoreDiff {
+  current: unknown
+  snapshot: unknown
+}
+
+export type SnapshotRestoreResult = { status: 'restored' } | { status: 'needs_confirm', diff: SnapshotRestoreDiff }

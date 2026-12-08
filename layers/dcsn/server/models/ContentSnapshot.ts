@@ -15,10 +15,13 @@ const schema = new mongoose.Schema({
   before: { type: mongoose.Schema.Types.Mixed, default: null },
   actor: { sub: { type: String, required: true }, name: { type: String, default: '' } },
   afterVersion: { type: Number, default: null },
+  restoredAt: { type: Date, default: null },
+  restoredBy: { sub: { type: String, default: '' }, name: { type: String, default: '' } },
 }, { timestamps: { createdAt: true, updatedAt: false }, collection: 'dcsn_content_snapshots', minimize: false })
 
 schema.index({ siteId: 1, kind: 1, contentId: 1, itemId: 1, lang: 1, createdAt: -1 })
 schema.index({ createdAt: 1 })
+schema.index({ siteId: 1, createdAt: -1 })
 
 type Doc = mongoose.InferSchemaType<typeof schema>
 

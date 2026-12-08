@@ -1,6 +1,14 @@
 // 內容寫入的純邏輯：草稿守門（指紋）、快照、分類區塊、collection 寫入 body、slug、站台鎖。
 // Nitro 會自動匯入這裡的匯出（server/utils 頂層），名稱要避開核心與其他 layer 已有的名稱。
+import { createError } from 'h3'
+import type { AuditInput } from '../../../../server/utils/audit'
+import type { SnapshotListItem, SnapshotListPage, SnapshotRestoreDiff } from '../../shared/types'
+import type { DcsnDeps } from './deps'
+import { DcsnHttpError, type DcsnResponse } from './http'
+import { ToolError, assertCmsOk, cmsCall, toolError } from './mcp/context'
 import { stableHash } from './secret'
+import { DcsnSession, getDcsnSession } from './session'
+import { assertDcsnAuditReady, siteCredentials } from './sites'
 
 export interface DraftKey {
   siteId: string
@@ -43,16 +51,24 @@ export interface SnapshotDoc {
   before: unknown
   actor: { sub: string, name: string }
   afterVersion: number | null
+  /** 被還原過就有值（console 上的還原）。 */
+  restoredAt: Date | null
+  restoredBy: { sub: string, name: string } | null
   createdAt: Date
 }
 
-export type SnapshotInsert = Omit<SnapshotDoc, 'id' | 'createdAt' | 'afterVersion'>
+export type SnapshotInsert = Omit<SnapshotDoc, 'id' | 'createdAt' | 'afterVersion' | 'restoredAt' | 'restoredBy'>
+/** 清單用：不含 before（內容全文）。 */
+export type SnapshotSummary = Omit<SnapshotDoc, 'before'>
 
-/** 快照儲存層。還原（Task 10）與清理（Task 12）要用的查詢之後再加。 */
+/** 快照儲存層。 */
 export interface SnapshotRepo {
   insert(doc: SnapshotInsert): Promise<SnapshotDoc>
   setAfterVersion(id: string, version: number): Promise<void>
   findById(id: string): Promise<SnapshotDoc | null>
+  /** 新到舊；skip／limit 分頁；不含 before。 */
+  list(o: { siteId?: string, skip: number, limit: number }): Promise<SnapshotSummary[]>
+  markRestored(id: string, by: { sub: string, name: string }, at: Date): Promise<void>
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -247,5 +263,199 @@ export async function withSiteLock<T>(siteId: string, fn: () => Promise<T>): Pro
   } finally {
     release()
     if (lockTails.get(siteId) === tail) lockTails.delete(siteId)
+  }
+}
+
+// ---- 寫入流程（MCP 寫入工具與 console 還原共用）----
+
+export interface ContentTarget {
+  siteId: string
+  siteKey: string
+  session: DcsnSession
+  kind: 'single' | 'collection'
+  id: string
+  itemId?: string
+  lang: string
+}
+
+export interface ContentBody { article: unknown, aside: unknown, blocks?: unknown }
+
+const enc = encodeURIComponent
+
+export const dcsnKeyOf = (t: ContentTarget): DraftKey => ({ siteId: t.siteId, kind: t.kind, id: t.id, ...(t.itemId ? { itemId: t.itemId } : {}), lang: t.lang })
+export const dcsnItemPath = (t: ContentTarget) => (t.kind === 'single' ? `/dcsn/single/${enc(t.id)}` : `/dcsn/collection/${enc(t.id)}/${enc(t.itemId ?? '')}`)
+export const dcsnReviewPath = (t: ContentTarget) => (t.kind === 'single' ? `/dcsn/review/single/${enc(t.id)}` : `/dcsn/review/collection/${enc(t.id)}/${enc(t.itemId ?? '')}`)
+export const dcsnVersionOf = (get: Record<string, unknown>): number => Number(get.version ?? 0)
+
+export async function dcsnGetFull(t: ContentTarget, itemId = t.itemId): Promise<Record<string, unknown>> {
+  const path = dcsnItemPath({ ...t, itemId })
+  const j = (await cmsCall(t.session, 'GET', path, { query: { lang: t.lang } })).json
+  if (!isObj(j)) throw new ToolError('臘腸狗後台回傳的內容格式不認得，無法寫入。')
+  return j
+}
+
+/**
+ * 從後台 GET 的回應取要送出的內容：有草稿用草稿，沒有用已發布的；分類簡寫一律轉成完整區塊（送簡寫後台會丟掉分類）：endpoints.md「Category 欄位」。
+ */
+export function dcsnDraftContentOf(get: Record<string, unknown>, collection: string): ContentBody {
+  const d = isObj(get.draft) ? get.draft : {}
+  return { article: d.article ?? get.article, aside: toFullCategoryBlocks(d.aside ?? get.aside, collection), ...(d.blocks !== undefined ? { blocks: d.blocks } : {}) }
+}
+
+interface Posted { res: DcsnResponse | null, current: Record<string, unknown> }
+
+/**
+ * POST 一次；收到 409 就重新 GET 拿最新 version 再送一次（只一次，不是重試同一份 body）。
+ * beforeResend 回 true 代表中止重送（res 為 null）。
+ * single 沒有可靠的版本提示（GET 沒有 translation_id），不送語系關聯欄位、也不做模式偵測；collection 才偵測。
+ */
+export async function dcsnPostWithRetry(
+  t: ContentTarget,
+  path: string,
+  first: Record<string, unknown>,
+  contentOf: (get: Record<string, unknown>) => ContentBody,
+  beforeResend?: (fresh: Record<string, unknown>) => Promise<boolean>,
+): Promise<Posted> {
+  let current = first
+  for (let attempt = 0; ; attempt++) {
+    const send = (body: Record<string, unknown>) => t.session.call('POST', path, { query: { lang: t.lang }, body: { json: body } })
+    const res = t.kind === 'single'
+      ? await send(prepareSingleBody(current, contentOf(current), t.lang))
+      : (await detectRelationMode(t.siteId, mode => send(prepareCollectionBody(current, contentOf(current), mode, t.lang)), relationModeHint(current))).res
+    if (res.status !== 409 || attempt >= 1) return { res, current }
+    current = await dcsnGetFull(t)
+    if (beforeResend && await beforeResend(current)) return { res: null, current }
+  }
+}
+
+/** 後台回的草稿內容（article、aside、blocks）跟我們送出的一樣嗎？aside 的分類簡寫兩邊都先轉成完整區塊再比。 */
+export function dcsnSameContent(draft: unknown, sent: ContentBody, collection: string): boolean {
+  if (!isObj(draft)) return false
+  const norm = (c: { article?: unknown, aside?: unknown, blocks?: unknown }) =>
+    stableHash({ article: c.article, aside: toFullCategoryBlocks(c.aside, collection), blocks: c.blocks ?? null })
+  return norm(draft) === norm(sent)
+}
+
+// ---- 快照清單與還原（console）----
+
+export const SNAPSHOT_PAGE_SIZE = 50
+
+const httpError = (statusCode: number, statusMessage: string, message: string) => createError({ statusCode, statusMessage, message })
+
+async function siteNames(deps: DcsnDeps): Promise<Map<string, { key: string, name: string }>> {
+  return new Map((await deps.repo.list()).map(s => [s.id, { key: s.key, name: s.name }]))
+}
+
+function listItemOf(r: SnapshotSummary, sites: Map<string, { key: string, name: string }>): SnapshotListItem {
+  return {
+    id: r.id, siteId: r.siteId, siteKey: sites.get(r.siteId)?.key ?? '', siteName: sites.get(r.siteId)?.name ?? '',
+    kind: r.kind, contentId: r.contentId, itemId: r.itemId, lang: r.lang, action: r.action,
+    actorName: r.actor.name, createdAt: r.createdAt.toISOString(),
+    restored: r.restoredAt !== null, restoredAt: r.restoredAt?.toISOString() ?? null, restoredByName: r.restoredBy?.name ?? '',
+    afterVersion: r.afterVersion,
+  }
+}
+
+/** 快照清單：新到舊，每頁 50 筆，不含內容全文。 */
+export async function listSnapshots(deps: DcsnDeps, q: { siteId?: string, page: number }): Promise<SnapshotListPage> {
+  const page = Number.isInteger(q.page) && q.page > 0 ? q.page : 1
+  const rows = await deps.snapshots.list({ ...(q.siteId ? { siteId: q.siteId } : {}), skip: (page - 1) * SNAPSHOT_PAGE_SIZE, limit: SNAPSHOT_PAGE_SIZE + 1 })
+  const sites = await siteNames(deps)
+  return { page, pageSize: SNAPSHOT_PAGE_SIZE, hasMore: rows.length > SNAPSHOT_PAGE_SIZE, items: rows.slice(0, SNAPSHOT_PAGE_SIZE).map(r => listItemOf(r, sites)) }
+}
+
+/** 單筆快照（含寫入前的內容）。 */
+export async function getSnapshot(deps: DcsnDeps, id: string): Promise<SnapshotListItem & { before: unknown }> {
+  const snap = await deps.snapshots.findById(String(id))
+  if (!snap) throw httpError(404, 'not_found', '找不到這份快照')
+  const { before, ...summary } = snap
+  return { ...listItemOf(summary, await siteNames(deps)), before }
+}
+
+const rawContentOf = (get: Record<string, unknown>) => {
+  const d = isObj(get.draft) ? get.draft : get
+  return { article: d.article ?? null, aside: d.aside ?? null, blocks: d.blocks ?? null }
+}
+
+/** 臘腸狗後台的錯誤轉成 console 的 502（訊息沿用 MCP 的中文說明，不帶帳密或回應內容）。 */
+function toHttp(e: unknown): unknown {
+  if ((e as { statusCode?: unknown } | null)?.statusCode !== undefined) return e
+  return httpError(502, 'bad_gateway', toolError(e).content.map(c => (c.type === 'text' ? c.text : '')).join(''))
+}
+
+const errorCodeOf = (e: unknown): string => {
+  if (e instanceof DcsnHttpError) return e.code
+  if (e instanceof ToolError) return 'tool_error'
+  const m = (e as { statusMessage?: unknown } | null)?.statusMessage
+  return typeof m === 'string' ? m : 'unknown'
+}
+
+/**
+ * 用快照還原內容：寫回草稿（publish: true 時接著發布）。
+ *  - create 快照不能還原。
+ *  - 目前的 version 跟快照的 afterVersion 不同（或 afterVersion 是 null，無法證明沒被改過）而且沒帶 confirmChanged：回 needs_confirm 與差異，不寫入。
+ *  - 寫入前先存目前狀態的快照（action write、actor 是 console 使用者），所以還原本身也能再還原。
+ *  - 草稿從此屬於這位 console 使用者：清掉 AI 的草稿標記，之後 AI 寫入會當成別人的草稿而詢問。
+ * 寫入與發布沿用 MCP 寫入工具的同一套流程（完整分類區塊、語系關聯模式、409 重新讀取後只重送一次）。
+ */
+export async function restoreSnapshot(
+  deps: DcsnDeps,
+  user: { sub: string, name: string },
+  snapshotId: string,
+  opts: { publish: boolean, confirmChanged?: boolean },
+): Promise<{ status: 'restored' } | { status: 'needs_confirm', diff: SnapshotRestoreDiff }> {
+  const snap = await deps.snapshots.findById(String(snapshotId))
+  if (!snap) throw httpError(404, 'not_found', '找不到這份快照')
+  if (snap.action === 'create') throw httpError(400, 'bad_request', '這筆是 AI 新增的，要刪除請到後台處理')
+  if (!isObj(snap.before)) throw httpError(400, 'bad_request', '這份快照沒有可還原的內容')
+  const before = snap.before
+  const site = await deps.repo.findById(snap.siteId)
+  if (!site) throw httpError(404, 'not_found', '這份快照的站台已經不存在')
+  await assertDcsnAuditReady(deps)
+
+  const common = {
+    actor: { sub: user.sub, name: user.name }, module: 'dcsn', ip: deps.ip, action: 'dcsn.content.restore' as const,
+    target: `${site.key}/${snap.kind}/${snap.contentId}${snap.itemId ? `/${snap.itemId}` : ''}/${snap.lang}`.slice(0, 200),
+  }
+  const changes: NonNullable<AuditInput['changes']> = { publish: [null, opts.publish], snapshotId: [null, snap.id] }
+  try {
+    const out = await withSiteLock(site.id, async () => {
+      const t: ContentTarget = {
+        siteId: site.id, siteKey: site.key, session: getDcsnSession(siteCredentials(site), deps.key),
+        kind: snap.kind, id: snap.contentId, ...(snap.itemId ? { itemId: snap.itemId } : {}), lang: snap.lang,
+      }
+      const key = dcsnKeyOf(t)
+      const first = await dcsnGetFull(t)
+      if (opts.confirmChanged !== true && (snap.afterVersion === null || dcsnVersionOf(first) !== snap.afterVersion)) {
+        return { status: 'needs_confirm' as const, diff: { current: rawContentOf(first), snapshot: rawContentOf(before) } }
+      }
+      const content = dcsnDraftContentOf(before, t.id)
+      let currentId = await snapshotBefore(deps.snapshots, { key, action: 'write', before: first, actor: user })
+      changes.currentSnapshotId = [null, currentId]
+      const posted = await dcsnPostWithRetry(t, dcsnItemPath(t), first, () => content, async (fresh) => {
+        // 重新讀到的內容跟當初存快照時不同，要再存一份，才會是「這次真正被蓋掉的內容」
+        if (stableHash(fresh) !== stableHash(first)) currentId = await snapshotBefore(deps.snapshots, { key, action: 'write', before: fresh, actor: user })
+        return false
+      })
+      assertCmsOk(posted.res!)
+      let latest = await dcsnGetFull(t)
+      if (opts.publish) {
+        if (!isObj(latest.draft)) throw httpError(409, 'conflict', '還原後找不到草稿（可能有人剛發布或刪除），沒有發布。請重新整理後再確認。')
+        const draftHash = stableHash(latest.draft)
+        const review = await dcsnPostWithRetry(t, dcsnReviewPath(t), latest, g => dcsnDraftContentOf(g, t.id), async fresh => !isObj(fresh.draft) || stableHash(fresh.draft) !== draftHash)
+        if (!review.res) throw httpError(409, 'conflict', '發布過程中草稿被換成別的內容（可能有人剛存過），為了不發布沒看過的內容，沒有發布。草稿已還原，請重新確認後再發布。')
+        assertCmsOk(review.res)
+        latest = await dcsnGetFull(t)
+      }
+      await deps.marks.remove(key)
+      await setSnapshotAfterVersion(deps.snapshots, currentId, dcsnVersionOf(latest))
+      await deps.snapshots.markRestored(snap.id, { sub: user.sub, name: user.name }, new Date())
+      return { status: 'restored' as const }
+    })
+    if (out.status === 'restored') await deps.audit({ ...common, result: 'ok', changes })
+    return out
+  } catch (e) {
+    await deps.audit({ ...common, result: 'error', errorCode: errorCodeOf(e), changes })
+    throw toHttp(e)
   }
 }

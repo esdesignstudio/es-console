@@ -6,8 +6,9 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { AuditInput } from '../../../../../../server/utils/audit'
 import {
-  checkDraft, detectRelationMode, prepareCollectionBody, prepareSingleBody, recordDraftMark, relationModeHint, setSnapshotAfterVersion, snapshotBefore,
-  toFullCategoryBlocks, uniqueSlug, withSiteLock, type DraftKey, type SnapshotAction,
+  checkDraft, dcsnDraftContentOf, dcsnGetFull, dcsnItemPath, dcsnKeyOf, dcsnPostWithRetry, dcsnReviewPath, dcsnSameContent, dcsnVersionOf,
+  recordDraftMark, setSnapshotAfterVersion, snapshotBefore, toFullCategoryBlocks, uniqueSlug, withSiteLock,
+  type ContentBody, type ContentTarget, type SnapshotAction,
 } from '../../content'
 import { DcsnHttpError, type DcsnResponse } from '../../http'
 import { stableHash } from '../../secret'
@@ -32,32 +33,10 @@ const WRITE_NOTE = '只存草稿，不會發布。'
 const PAGE_SIZE = 50
 const MAX_PAGES = 500
 
-type Content = z.infer<typeof CONTENT>
-
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-interface Target {
-  siteId: string
-  siteKey: string
-  session: DcsnSession
-  kind: 'single' | 'collection'
-  id: string
-  itemId?: string
-  lang: string
-}
-
-const keyOf = (t: Target): DraftKey => ({ siteId: t.siteId, kind: t.kind, id: t.id, ...(t.itemId ? { itemId: t.itemId } : {}), lang: t.lang })
-const itemPath = (t: Target) => (t.kind === 'single' ? `/dcsn/single/${enc(t.id)}` : `/dcsn/collection/${enc(t.id)}/${enc(t.itemId ?? '')}`)
-const reviewPath = (t: Target) => (t.kind === 'single' ? `/dcsn/review/single/${enc(t.id)}` : `/dcsn/review/collection/${enc(t.id)}/${enc(t.itemId ?? '')}`)
-const auditTarget = (t: Pick<Target, 'siteKey' | 'kind' | 'id' | 'itemId' | 'lang'>) =>
+const auditTarget = (t: Pick<ContentTarget, 'siteKey' | 'kind' | 'id' | 'itemId' | 'lang'>) =>
   `${t.siteKey}/${t.kind}/${t.id}${t.itemId ? `/${t.itemId}` : ''}/${t.lang}`.slice(0, 200)
-
-async function getFull(t: Target, itemId = t.itemId): Promise<Record<string, unknown>> {
-  const path = itemPath({ ...t, itemId })
-  const j = (await cmsCall(t.session, 'GET', path, { query: { lang: t.lang } })).json
-  if (!isObj(j)) throw new ToolError('臘腸狗後台回傳的內容格式不認得，無法寫入。')
-  return j
-}
 
 // ---- 草稿摘要（擋下時給 AI 看，讓它拿去問 PM）----
 
@@ -124,52 +103,14 @@ async function audited(
   return out.result
 }
 
-// ---- 送出（新版／舊版模式判斷 + 409 重送一次）----
-
-interface Posted { res: DcsnResponse | null, current: Record<string, unknown> }
-
-/**
- * POST 一次；收到 409 就重新 GET 拿最新 version 再送一次（只一次，不是重試同一份 body）。
- * beforeResend 回 true 代表中止重送（res 為 null）。
- */
-async function postWithRetry(
-  t: Target,
-  path: string,
-  first: Record<string, unknown>,
-  contentOf: (get: Record<string, unknown>) => Content,
-  beforeResend?: (fresh: Record<string, unknown>) => Promise<boolean>,
-): Promise<Posted> {
-  let current = first
-  for (let attempt = 0; ; attempt++) {
-    // single 沒有可靠的版本提示（GET 沒有 translation_id），不送語系關聯欄位、也不做模式偵測；collection 才偵測
-    const send = (body: Record<string, unknown>) => t.session.call('POST', path, { query: { lang: t.lang }, body: { json: body } })
-    const res = t.kind === 'single'
-      ? await send(prepareSingleBody(current, contentOf(current), t.lang))
-      : (await detectRelationMode(t.siteId, mode => send(prepareCollectionBody(current, contentOf(current), mode, t.lang)), relationModeHint(current))).res
-    if (res.status !== 409 || attempt >= 1) return { res, current }
-    current = await getFull(t)
-    if (beforeResend && await beforeResend(current)) return { res: null, current }
-  }
-}
-
-/** 後台回的草稿內容（article、aside、blocks）跟我們送出的一樣嗎？aside 的分類簡寫兩邊都先轉成完整區塊再比。 */
-function sameContent(draft: unknown, sent: Content, collection: string): boolean {
-  if (!isObj(draft)) return false
-  const norm = (c: { article?: unknown, aside?: unknown, blocks?: unknown }) =>
-    stableHash({ article: c.article, aside: toFullCategoryBlocks(c.aside, collection), blocks: c.blocks ?? null })
-  return norm(draft) === norm(sent)
-}
-
-const versionOf = (get: Record<string, unknown>): number => Number(get.version ?? 0)
-
 interface DraftWritten { blocked?: undefined, snapshotId: string, beforeVersion: number | null, afterVersion: number }
 
 /** 寫入草稿並記下指紋與快照的 afterVersion。snapshotId 已存好（呼叫端負責「先存快照」）。 */
-async function sendDraft(ctx: McpContext, t: Target, first: Record<string, unknown>, content: Content, snapshotId: string, guard: { overwrite: boolean } | null): Promise<DraftWritten | { blocked: Record<string, unknown> }> {
-  const key = keyOf(t)
+async function sendDraft(ctx: McpContext, t: ContentTarget, first: Record<string, unknown>, content: ContentBody, snapshotId: string, guard: { overwrite: boolean } | null): Promise<DraftWritten | { blocked: Record<string, unknown> }> {
+  const key = dcsnKeyOf(t)
   const { marks, snapshots } = ctx.deps
   let snap = snapshotId
-  const posted = await postWithRetry(t, itemPath(t), first, () => content, async (fresh) => {
+  const posted = await dcsnPostWithRetry(t, dcsnItemPath(t), first, () => content, async (fresh) => {
     if (!guard) return false
     if (!guard.overwrite && await checkDraft(marks, key, fresh, ctx.user.sub) === 'foreign') return true
     // 重新讀到的內容跟當初存快照時不同，要再存一份，才會是「這次真正被蓋掉的內容」
@@ -178,18 +119,18 @@ async function sendDraft(ctx: McpContext, t: Target, first: Record<string, unkno
   })
   if (!posted.res) return { blocked: posted.current }
   assertCmsOk(posted.res)
-  const after = await getFull(t)
+  const after = await dcsnGetFull(t)
   // POST 到這次 GET 之間若有人存了草稿，這份草稿不是我們寫的：不記指紋（記了會被當成自己的，下次不用 overwrite 就能蓋掉）
-  if (sameContent(after.draft, content, t.id)) await recordDraftMark(marks, key, after, ctx.user.sub)
+  if (dcsnSameContent(after.draft, content, t.id)) await recordDraftMark(marks, key, after, ctx.user.sub)
   else await marks.remove(key)
-  await setSnapshotAfterVersion(snapshots, snap, versionOf(after))
-  return { snapshotId: snap, beforeVersion: first.version === undefined ? null : versionOf(first), afterVersion: versionOf(after) }
+  await setSnapshotAfterVersion(snapshots, snap, dcsnVersionOf(after))
+  return { snapshotId: snap, beforeVersion: first.version === undefined ? null : dcsnVersionOf(first), afterVersion: dcsnVersionOf(after) }
 }
 
 /** 既有內容寫成草稿：守門 → 存快照 → 送出。 */
-async function writeExisting(ctx: McpContext, t: Target, content: Content, overwrite: boolean): Promise<DraftWritten | { blocked: Record<string, unknown> }> {
-  const first = await getFull(t)
-  const key = keyOf(t)
+async function writeExisting(ctx: McpContext, t: ContentTarget, content: ContentBody, overwrite: boolean): Promise<DraftWritten | { blocked: Record<string, unknown> }> {
+  const first = await dcsnGetFull(t)
+  const key = dcsnKeyOf(t)
   if (await checkDraft(ctx.deps.marks, key, first, ctx.user.sub) === 'foreign' && !overwrite) return { blocked: first }
   const snapshotId = await snapshotBefore(ctx.deps.snapshots, { key, action: 'write', before: first, actor: ctx.user })
   return sendDraft(ctx, t, first, content, snapshotId, { overwrite })
@@ -206,7 +147,7 @@ function slugFieldOf(article: unknown): Record<string, unknown> | null {
   return isObj(f) ? f : null
 }
 
-async function collectSlugs(t: Target): Promise<Set<string>> {
+async function collectSlugs(t: ContentTarget): Promise<Set<string>> {
   const slugs = new Set<string>()
   for (let page = 1; page <= MAX_PAGES; page++) {
     const j = (await cmsCall(t.session, 'GET', `/dcsn/collection/${enc(t.id)}`, { query: { page, limit: PAGE_SIZE, lang: t.lang } })).json
@@ -222,7 +163,7 @@ async function collectSlugs(t: Target): Promise<Set<string>> {
   throw new ToolError('這個集合的筆數太多，無法確認 slug 有沒有重複，請改請工程師處理。')
 }
 
-async function createItem(ctx: McpContext, t: Target, content: Content) {
+async function createItem(ctx: McpContext, t: ContentTarget, content: ContentBody) {
   return withSiteLock(t.siteId, async () => {
     const article = structuredClone(content.article)
     const field = slugFieldOf(article)
@@ -238,11 +179,11 @@ async function createItem(ctx: McpContext, t: Target, content: Content) {
     })).json
     const itemId = isObj(created) && created.id !== undefined ? String(created.id) : ''
     if (!itemId) throw new ToolError('臘腸狗後台建立了項目，但沒有回傳 itemId，請到後台確認有沒有多出空白項目。')
-    const item: Target = { ...t, itemId }
+    const item: ContentTarget = { ...t, itemId }
     // 新增時 before 是 null；快照在寫內容之前就存好，寫入失敗也留得下這個空殼的紀錄
-    const snapshotId = await snapshotBefore(ctx.deps.snapshots, { key: keyOf(item), action: 'create', before: null, actor: ctx.user })
+    const snapshotId = await snapshotBefore(ctx.deps.snapshots, { key: dcsnKeyOf(item), action: 'create', before: null, actor: ctx.user })
     try {
-      const shell = await getFull(item)
+      const shell = await dcsnGetFull(item)
       const out = await sendDraft(ctx, item, shell, { ...content, article }, snapshotId, null)
       if (out.blocked) throw new ToolError('寫入時發生衝突。')
       return { itemId, slug, wanted, snapshotId, afterVersion: out.afterVersion }
@@ -264,9 +205,9 @@ export function registerWriteTools(server: McpServer, ctx: McpContext): void {
   }, ({ site, id, lang, content, overwrite_draft }) => runTool(async () => {
     const { site: s, session } = await ctx.sites.resolve(site)
     await assertLang(session, lang)
-    const t: Target = { siteId: s.id, siteKey: s.key, session, kind: 'single', id, lang }
+    const t: ContentTarget = { siteId: s.id, siteKey: s.key, session, kind: 'single', id, lang }
     return audited(ctx, 'dcsn.content.write', auditTarget(t), async () => {
-      const out = await writeExisting(ctx, t, { ...content, aside: toFullCategoryBlocks(content.aside, id) as Content['aside'] }, overwrite_draft === true)
+      const out = await writeExisting(ctx, t, { ...content, aside: toFullCategoryBlocks(content.aside, id) as ContentBody['aside'] }, overwrite_draft === true)
       if (out.blocked) return { result: blockedResult(out.blocked), noop: true }
       return {
         result: { written: true, published: false, version: out.afterVersion, snapshotId: out.snapshotId, message: `已存成草稿，尚未發布。` },
@@ -283,8 +224,8 @@ export function registerWriteTools(server: McpServer, ctx: McpContext): void {
   }, ({ site, id, lang, content, itemId, overwrite_draft }) => runTool(async () => {
     const { site: s, session } = await ctx.sites.resolve(site)
     await assertLang(session, lang)
-    const t: Target = { siteId: s.id, siteKey: s.key, session, kind: 'collection', id, lang, ...(itemId ? { itemId } : {}) }
-    const prepared: Content = { ...content, aside: toFullCategoryBlocks(content.aside, id) as Content['aside'] }
+    const t: ContentTarget = { siteId: s.id, siteKey: s.key, session, kind: 'collection', id, lang, ...(itemId ? { itemId } : {}) }
+    const prepared: ContentBody = { ...content, aside: toFullCategoryBlocks(content.aside, id) as ContentBody['aside'] }
     if (itemId) {
       return audited(ctx, 'dcsn.content.write', auditTarget(t), async () => {
         const out = await writeExisting(ctx, t, prepared, overwrite_draft === true)
@@ -323,10 +264,10 @@ export function registerWriteTools(server: McpServer, ctx: McpContext): void {
     const { site: s, session } = await ctx.sites.resolve(site)
     if (kind === 'collection' && !itemId) throw new ToolError('發布集合項目要帶 itemId。')
     await assertLang(session, lang)
-    const t: Target = { siteId: s.id, siteKey: s.key, session, kind, id, lang, ...(kind === 'collection' ? { itemId } : {}) }
-    const key = keyOf(t)
+    const t: ContentTarget = { siteId: s.id, siteKey: s.key, session, kind, id, lang, ...(kind === 'collection' ? { itemId } : {}) }
+    const key = dcsnKeyOf(t)
     return audited(ctx, 'dcsn.content.publish', auditTarget(t), async () => {
-      const first = await getFull(t)
+      const first = await dcsnGetFull(t)
       if (!isObj(first.draft)) throw new ToolError('這一筆目前沒有未發布的草稿，不需要發布。')
       if (await checkDraft(ctx.deps.marks, key, first, ctx.user.sub) === 'foreign' && publish_foreign_draft !== true) {
         return { result: publishBlockedResult(first), noop: true }
@@ -334,21 +275,17 @@ export function registerWriteTools(server: McpServer, ctx: McpContext): void {
       const firstDraftHash = stableHash(first.draft)
       const snapshotId = await snapshotBefore(ctx.deps.snapshots, { key, action: 'publish' satisfies SnapshotAction, before: first, actor: ctx.user })
       // 後台的 review 要帶完整 body（同存草稿）：endpoints.md「Single page 寫入流程」；內容取當下的草稿。
-      const draftOf = (get: Record<string, unknown>): Content => {
-        const d = isObj(get.draft) ? get.draft : {}
-        // GET 回來的分類是簡寫，送出時會被後台丟掉（分類被洗掉），所以一定先轉成完整區塊：endpoints.md「Category 欄位」
-        return { article: (d.article ?? get.article) as Content['article'], aside: toFullCategoryBlocks(d.aside ?? get.aside, id) as Content['aside'], ...(d.blocks !== undefined ? { blocks: d.blocks as Content['blocks'] } : {}) }
-      }
-      const posted = await postWithRetry(t, reviewPath(t), first, draftOf, async fresh => !isObj(fresh.draft) || stableHash(fresh.draft) !== firstDraftHash)
+      const draftOf = (get: Record<string, unknown>): ContentBody => dcsnDraftContentOf(get, id)
+      const posted = await dcsnPostWithRetry(t, dcsnReviewPath(t), first, draftOf, async fresh => !isObj(fresh.draft) || stableHash(fresh.draft) !== firstDraftHash)
       if (!posted.res) throw new ToolError('發布過程中發現草稿已經不見了或被換成別的內容（可能有人剛存過、發布過或刪除），為了不發布 PM 沒看過的內容，沒有發布。請重新讀取草稿、跟 PM 確認後再發布。')
       assertCmsOk(posted.res)
-      const after = await getFull(t)
+      const after = await dcsnGetFull(t)
       // 發布後本來就不該有自己的草稿；再 GET 到的草稿一定是別人剛存的，不能記成自己的
       await ctx.deps.marks.remove(key)
-      await setSnapshotAfterVersion(ctx.deps.snapshots, snapshotId, versionOf(after))
+      await setSnapshotAfterVersion(ctx.deps.snapshots, snapshotId, dcsnVersionOf(after))
       return {
-        result: { published: true, ...(itemId ? { itemId } : {}), version: versionOf(after), snapshotId, message: '已發布。' },
-        changes: { version: [versionOf(first), versionOf(after)], snapshotId: [null, snapshotId] },
+        result: { published: true, ...(itemId ? { itemId } : {}), version: dcsnVersionOf(after), snapshotId, message: '已發布。' },
+        changes: { version: [dcsnVersionOf(first), dcsnVersionOf(after)], snapshotId: [null, snapshotId] },
       }
     })
   }))
