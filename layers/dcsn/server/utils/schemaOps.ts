@@ -187,6 +187,39 @@ function listsOf(schema: Obj, shape: SchemaShape): Walked[] {
   return [{ label: 'article', blocks: schema.article }, { label: 'aside', blocks: schema.aside }, { label: '頂層 blocks', blocks: schema.blocks }]
 }
 
+/**
+ * flexible[] 的巢狀區塊配對：有 id 的先用 id 配；剩下的在同 key（含都沒有 key）的實例之間照出現順序一一配對。
+ * 同 key 的實例很可能重複出現，所以不能只用 key 找第一個。沒配到的前項視為不見了（實例數減少）。
+ */
+function compareFlexible(bflex: unknown, aflex: unknown, where: string, out: string[]) {
+  const all = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+  const bn = all(bflex).filter(isObj)
+  const an = all(aflex).filter(isObj)
+  if (all(aflex).length - an.length < all(bflex).length - bn.length) out.push(`${where}的 flexible 裡有項目被刪掉了`)
+  const taken = new Set<number>()
+  const pair = new Map<Obj, Obj>()
+  for (const nb of bn) {
+    if (nb.id === undefined) continue
+    const i = an.findIndex((x, n) => !taken.has(n) && x.id === nb.id)
+    if (i >= 0) { taken.add(i); pair.set(nb, an[i]!) }
+  }
+  for (const nb of bn) {
+    if (pair.has(nb)) continue
+    const i = an.findIndex((x, n) => !taken.has(n) && x.key === nb.key)
+    if (i >= 0) { taken.add(i); pair.set(nb, an[i]!) }
+  }
+  const seen = new Map<unknown, number>()
+  for (const nb of bn) {
+    const n = (seen.get(nb.key) ?? 0) + 1
+    seen.set(nb.key, n)
+    const nwhere = `${where}的巢狀區塊「${nb.key ?? '（無 key）'}」第 ${n} 個`
+    const na = pair.get(nb)
+    if (!na) { out.push(`${nwhere}不見了`); continue }
+    if (nb.id !== undefined && na.id !== nb.id) out.push(`${nwhere}的 id 被改了（${nb.id} → ${na.id}）`)
+    if (Array.isArray(nb.fields)) compareFields(nb.fields, na.fields, nwhere, out)
+  }
+}
+
 /** 欄位比對：key 都在、數量不減、type／validation／id 不變；遞迴比對 flexible[] 裡帶 fields 的巢狀區塊。 */
 function compareFields(bfields: unknown, afields: unknown, where: string, out: string[]) {
   const bf: Obj[] = Array.isArray(bfields) ? bfields : []
@@ -198,15 +231,7 @@ function compareFields(bfields: unknown, afields: unknown, where: string, out: s
     if (g.type !== f.type) out.push(`${where}的欄位「${f.key}」type 被改了（${f.type} → ${g.type}）`)
     if (!sameJson(f.validation, g.validation)) out.push(`${where}的欄位「${f.key}」validation 被改了`)
     if (f.id !== undefined && g.id !== f.id) out.push(`${where}的欄位「${f.key}」id 被改了（${f.id} → ${g.id}）`)
-    const bn: Obj[] = Array.isArray(f.flexible) ? f.flexible.filter(isObj) : []
-    const an: Obj[] = Array.isArray(g.flexible) ? g.flexible.filter(isObj) : []
-    for (const nb of bn) {
-      const nwhere = `${where}的欄位「${f.key}」的巢狀區塊「${nb.key}」`
-      const na = an.find(x => x.key === nb.key)
-      if (!na) { out.push(`${nwhere}不見了`); continue }
-      if (nb.id !== undefined && na.id !== nb.id) out.push(`${nwhere}的 id 被改了（${nb.id} → ${na.id}）`)
-      if (Array.isArray(nb.fields)) compareFields(nb.fields, na.fields, nwhere, out)
-    }
+    compareFlexible(f.flexible, g.flexible, `${where}的欄位「${f.key}」`, out)
   }
 }
 

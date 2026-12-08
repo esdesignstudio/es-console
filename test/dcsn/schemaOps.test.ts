@@ -233,5 +233,41 @@ describe('審查修正（第 1 輪）', () => {
     expect(r).toContain('location')
     expect(r).toContain('post_meta')
   })
-})
 
+  describe('巢狀區塊重複 key／無 key 的配對', () => {
+    const inst = (id: string | undefined, key: string | undefined, k: string, type = 'text') => ({
+      ...(id ? { id } : {}), ...(key ? { key } : {}),
+      fields: [{ id: `field-${k}`, key: k, type, validation: {}, value: '' }],
+    })
+    const withFlex = (items: unknown[]) => {
+      const s = single()
+      byKey(s.article, 'hero').fields[0].flexible = clone(items)
+      byKey(s.blocks, 'hero').fields[0].flexible = clone(items)
+      return s
+    }
+    const clone = (v: unknown) => JSON.parse(JSON.stringify(v))
+    const dup = () => [inst('block-i', 'item', 'k1'), inst('block-i2', 'item', 'k2')]
+    const nokey = () => [inst(undefined, undefined, 'k1'), inst(undefined, undefined, 'k2')]
+
+    it('重複 key 的實例前後一樣 → []；沒有 key 的也是', () => {
+      expect(validateAddOnly(withFlex(dup()), withFlex(dup()))).toEqual([])
+      expect(validateAddOnly(withFlex(nokey()), withFlex(nokey()))).toEqual([])
+    })
+    it('刪掉第 2 個實例 → 違規（不是假的 id 錯誤）', () => {
+      const r = validateAddOnly(withFlex(dup()), withFlex(dup().slice(0, 1))).join('\n')
+      expect(r).toContain('不見了')
+      expect(r).not.toContain('id 被改')
+      expect(validateAddOnly(withFlex(nokey()), withFlex(nokey().slice(0, 1))).join('\n')).toContain('不見了')
+    })
+    it('第 2 個實例子欄位改 type → 違規；即使 id 被改成跟第 1 個相同也不漏', () => {
+      const a = dup(); a[1]!.fields[0]!.type = 'media'
+      expect(validateAddOnly(withFlex(dup()), withFlex(a)).join('\n')).toContain('k2')
+      const b = dup(); b[1]!.fields[0]!.type = 'media'; b[1]!.id = 'block-i'
+      expect(validateAddOnly(withFlex(dup()), withFlex(b)).join('\n')).toContain('k2')
+    })
+    it('flexible 裡的非物件項目被刪掉 → 違規', () => {
+      const r = validateAddOnly(withFlex([...dup(), 'x']), withFlex(dup())).join('\n')
+      expect(r).toContain('flexible')
+    })
+  })
+})
