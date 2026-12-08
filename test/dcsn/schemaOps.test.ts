@@ -265,6 +265,16 @@ describe('審查修正（第 1 輪）', () => {
       const b = dup(); b[1]!.fields[0]!.type = 'media'; b[1]!.id = 'block-i'
       expect(validateAddOnly(withFlex(dup()), withFlex(b)).join('\n')).toContain('k2')
     })
+    it('id 不變但 key 改名或被拿掉 → 違規（含實例數減少）', () => {
+      const renamed = dup(); renamed[1]!.key = 'renamed'
+      const r1 = validateAddOnly(withFlex(dup()), withFlex(renamed)).join('\n')
+      expect(r1).toContain('key 被改了')
+      expect(r1).toContain('item')
+      const dropped = dup(); delete (dropped[1] as any).key
+      const r2 = validateAddOnly(withFlex(dup()), withFlex(dropped)).join('\n')
+      expect(r2).toContain('key 被改了')
+      expect(r2).toContain('實例數減少')
+    })
     it('flexible 裡的非物件項目被刪掉 → 違規', () => {
       const r = validateAddOnly(withFlex([...dup(), 'x']), withFlex(dup())).join('\n')
       expect(r).toContain('flexible')

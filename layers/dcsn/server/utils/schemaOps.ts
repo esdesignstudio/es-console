@@ -216,7 +216,14 @@ function compareFlexible(bflex: unknown, aflex: unknown, where: string, out: str
     const na = pair.get(nb)
     if (!na) { out.push(`${nwhere}不見了`); continue }
     if (nb.id !== undefined && na.id !== nb.id) out.push(`${nwhere}的 id 被改了（${nb.id} → ${na.id}）`)
+    if (na.key !== nb.key) out.push(`${nwhere}的 key 被改了（${nb.key ?? '（無）'} → ${na.key ?? '（無）'}）`)
     if (Array.isArray(nb.fields)) compareFields(nb.fields, na.fields, nwhere, out)
+  }  // 每個 key 的實例數不能減少（id 配上但 key 被改掉也算減少）。
+  const count = (list: Obj[]) => list.reduce((m, x) => m.set(x.key, (m.get(x.key) ?? 0) + 1), new Map<unknown, number>())
+  const ca = count(an)
+  for (const [key, n] of count(bn)) {
+    const m = ca.get(key) ?? 0
+    if (m < n) out.push(`${where}的巢狀區塊「${String(key ?? '（無 key）')}」實例數減少了（${n} → ${m}）`)
   }
 }
 
