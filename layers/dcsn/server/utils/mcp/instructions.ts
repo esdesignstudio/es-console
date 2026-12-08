@@ -16,9 +16,14 @@ export const SERVER_INSTRUCTIONS = `你正在協助 PM 管理「臘腸狗」後�
 
 【寫入】
 - 一次要新增或修改多筆時，先列出計畫（哪幾筆、標題、slug、對應的區塊）給 PM 確認，確認後才開始，並且一筆一筆做，做完驗證再做下一筆。
+- 工具：單頁用 write_single_draft；集合新增或修改一筆用 save_collection_item；發布用 publish。
 - 預設只存草稿。發布（上線）一定要 PM 明確同意才做，不要因為「看起來完成了」就發布。
 - 內容照來源原文，不要改寫、翻譯、摘要或補字；來源沒有的欄位留空並告訴 PM。
 - 遇到版本衝突（內容已被別人更新）不要重送同一份，重新讀取後再處理。
+
+【媒體與分類】
+- 圖片網址是公開網址：upload_media_from_url。PM 把檔案丟到 console 的「臘腸狗 › 上傳區」會拿到 6 碼代碼：upload_dropped_media。兩者都會在媒體庫新增檔案，回傳的 media 物件直接放進內容的媒體欄位。
+- 要新分類或標籤節點用 create_category_node，先用 list_categories 看有沒有重複；不要自己發明 id。
 
 【改 schema（欄位、區塊結構）】
 - 改結構跟改內容是兩回事，影響整個站台。你只能提出計畫，由 PM 到 console 核准後才會執行；console 只能在公司網路開。不要在上稿途中順手改結構。
