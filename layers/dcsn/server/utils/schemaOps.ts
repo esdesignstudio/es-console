@@ -17,7 +17,7 @@ type Obj = Record<string, any>
 type Loc = 'article' | 'aside'
 
 export type ApplyOptions = {
-  /** 陣列形狀無法從結構分辨 single 與 collection；呼叫端知道時帶入（目前兩者新增欄位的補值相同）。 */
+  /** 陣列形狀無法從結構分辨 single 與 collection；呼叫端知道時帶入（目前兩者新增欄位的補值相同）。只影響形狀標籤，不可用來決定 POST 的 {type}。 */
   kind?: 'single' | 'collection'
   /** 產生 8 碼隨機字串；測試可注入固定值。 */
   genId?: () => string
@@ -29,7 +29,10 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
 const defaultGenId = () => randomBytes(4).toString('hex')
 const keysOf = (list: unknown): string[] => (Array.isArray(list) ? list : []).map(x => String(isObj(x) ? x.key : ''))
 
-/** 判斷 schema 形狀。陣列形狀無法從結構分辨 single 與 collection，傳 kind='collection' 才會回 collection-array。 */
+/**
+ * 判斷 schema 形狀。陣列形狀無法從結構分辨 single 與 collection，傳 kind='collection' 才會回 collection-array。
+ * 注意：這個形狀標籤不能拿來決定 POST 的 {type}（single／collection），{type} 一律用呼叫端的參數。
+ */
 export function detectShape(schema: unknown, kind?: 'single' | 'collection'): SchemaShape {
   if (isObj(schema)) {
     const { article, aside, blocks } = schema
@@ -89,6 +92,7 @@ export function applyChanges(schema: unknown, changes: SchemaChange[], opts: App
       if ((block.fields as Obj[]).some(f => f.key === c.field.key)) return err(`${c.location} 的區塊「${c.blockKey}」已經有欄位 key「${c.field.key}」`)
       const top = arrayShape ? topBlock(after, c.blockKey, c.location) : undefined
       if (arrayShape && !top) return err(`頂層 blocks[] 找不到 ${c.location} 的區塊「${c.blockKey}」，後台不會顯示新欄位`)
+      if (top && (top.fields as Obj[]).some(f => f.key === c.field.key)) return err(`頂層 blocks[] 的區塊「${c.blockKey}」已經有欄位 key「${c.field.key}」`)
       const nf = newField(shape, c.field, gen)
       block.fields.push(nf)
       if (top) top.fields.push(clone(nf))
@@ -97,7 +101,9 @@ export function applyChanges(schema: unknown, changes: SchemaChange[], opts: App
       if (!isObj(b) || typeof b.key !== 'string' || !b.key || /\s/.test(b.key)) return err('區塊 key 必須是不含空白的非空字串')
       if (!Array.isArray(b.fields)) return err(`區塊「${b.key}」缺少 fields 陣列`)
       if (listOf(after, shape, c.location).some(x => x.key === b.key)) return err(`${c.location} 已經有區塊 key「${b.key}」`)
-      if (arrayShape && (after.blocks as Obj[]).some(x => x.key === b.key && x.location === c.location)) return err(`頂層 blocks[] 已經有 ${c.location} 的區塊 key「${b.key}」`)
+      const other: Loc = c.location === 'article' ? 'aside' : 'article'
+      if (listOf(after, shape, other).some(x => x.key === b.key)) return err(`${other} 已經有區塊 key「${b.key}」，同一頁的區塊 key 不能重複`)
+      if (arrayShape && (after.blocks as Obj[]).some(x => x.key === b.key)) return err(`頂層 blocks[] 已經有區塊 key「${b.key}」（不分 location），不能重複`)
       const seen = new Set<string>()
       for (const f of b.fields) {
         const bad = checkNew(f, `${tag}，區塊「${b.key}」`)
@@ -181,6 +187,29 @@ function listsOf(schema: Obj, shape: SchemaShape): Walked[] {
   return [{ label: 'article', blocks: schema.article }, { label: 'aside', blocks: schema.aside }, { label: '頂層 blocks', blocks: schema.blocks }]
 }
 
+/** 欄位比對：key 都在、數量不減、type／validation／id 不變；遞迴比對 flexible[] 裡帶 fields 的巢狀區塊。 */
+function compareFields(bfields: unknown, afields: unknown, where: string, out: string[]) {
+  const bf: Obj[] = Array.isArray(bfields) ? bfields : []
+  const af: Obj[] = Array.isArray(afields) ? afields : []
+  if (af.length < bf.length) out.push(`${where}的欄位數減少了（${bf.length} → ${af.length}）`)
+  for (const f of bf) {
+    const g = af.find(x => x.key === f.key)
+    if (!g) { out.push(`${where}的欄位「${f.key}」不見了`); continue }
+    if (g.type !== f.type) out.push(`${where}的欄位「${f.key}」type 被改了（${f.type} → ${g.type}）`)
+    if (!sameJson(f.validation, g.validation)) out.push(`${where}的欄位「${f.key}」validation 被改了`)
+    if (f.id !== undefined && g.id !== f.id) out.push(`${where}的欄位「${f.key}」id 被改了（${f.id} → ${g.id}）`)
+    const bn: Obj[] = Array.isArray(f.flexible) ? f.flexible.filter(isObj) : []
+    const an: Obj[] = Array.isArray(g.flexible) ? g.flexible.filter(isObj) : []
+    for (const nb of bn) {
+      const nwhere = `${where}的欄位「${f.key}」的巢狀區塊「${nb.key}」`
+      const na = an.find(x => x.key === nb.key)
+      if (!na) { out.push(`${nwhere}不見了`); continue }
+      if (nb.id !== undefined && na.id !== nb.id) out.push(`${nwhere}的 id 被改了（${nb.id} → ${na.id}）`)
+      if (Array.isArray(nb.fields)) compareFields(nb.fields, na.fields, nwhere, out)
+    }
+  }
+}
+
 /** 回傳違反「只增不減」的說明；空陣列表示通過。 */
 export function validateAddOnly(before: unknown, after: unknown): string[] {
   let sb: SchemaShape
@@ -199,26 +228,22 @@ export function validateAddOnly(before: unknown, after: unknown): string[] {
     for (const b of lb.blocks) {
       const where = `${lb.label} 區塊「${b.key}」`
       const same = aBlocks.filter(x => x.key === b.key)
-      const a = same.find(x => !b.location || x.location === b.location) ?? same[0]
-      if (!a) { out.push(`${where}不見了`); continue }
-      if (b.id !== undefined && a.id !== b.id) out.push(`${where}的 id 被改了（${b.id} → ${a.id}）`)
-      const bf: Obj[] = Array.isArray(b.fields) ? b.fields : []
-      const af: Obj[] = Array.isArray(a.fields) ? a.fields : []
-      if (af.length < bf.length) out.push(`${where}的欄位數減少了（${bf.length} → ${af.length}）`)
-      for (const f of bf) {
-        const g = af.find(x => x.key === f.key)
-        if (!g) { out.push(`${where}的欄位「${f.key}」不見了`); continue }
-        if (g.type !== f.type) out.push(`${where}的欄位「${f.key}」type 被改了（${f.type} → ${g.type}）`)
-        if (!sameJson(f.validation, g.validation)) out.push(`${where}的欄位「${f.key}」validation 被改了`)
-        if (f.id !== undefined && g.id !== f.id) out.push(`${where}的欄位「${f.key}」id 被改了（${f.id} → ${g.id}）`)
+      // 前後都有 location 時必須相同，不退回其他同 key 區塊，才抓得到 location 被改。
+      const a = b.location ? same.find(x => x.location === b.location) : same[0]
+      if (!a) {
+        out.push(same.length && b.location ? `${where}的 location 被改了（${b.location} → ${same[0]!.location ?? '（無）'}）` : `${where}不見了`)
+        continue
       }
+      if (b.id !== undefined && a.id !== b.id) out.push(`${where}的 id 被改了（${b.id} → ${a.id}）`)
+      compareFields(b.fields, a.fields, where, out)
     }
   })
   if (sa !== 'collection-dict') {
     const beforeTop: Obj[] = (before as Obj).blocks
     for (const b of (after as Obj).blocks as Obj[]) {
       if (b.location === 'article' || b.location === 'aside') continue
-      // 原本就沒有 location 的舊區塊不算這次造成的問題，只擋這次新增或弄丟的。
+      // 放寬（controller 已裁定保留）：原本就沒有 location 的舊區塊豁免。那是既有資料的問題，不是這次改動造成的；
+      // 若連它也擋，既有資料不合規的 schema 就永遠無法通過檢查。只擋這次新增，或原本有 location 卻被弄丟的區塊。
       if (beforeTop.some(x => x.key === b.key && !x.location)) continue
       out.push(`頂層 blocks 區塊「${b.key}」缺少 location（必須是 article 或 aside）`)
     }

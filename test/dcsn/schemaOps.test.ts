@@ -184,3 +184,54 @@ describe('rebuildMeta / taxonomy', () => {
       .toEqual({ id: 'support_tag', name: { 'zh-TW': 'x' }, related: ['support'], icon: '', display_fields: [] })
   })
 })
+
+describe('審查修正（第 1 輪）', () => {
+  const nested = () => {
+    const s = single()
+    const mk = () => [{ key: 'item', id: 'block-nn0001', fields: [
+      { id: 'field-n1', key: 'img', type: 'media', validation: {}, value: '' },
+      { id: 'field-n2', key: 'cap', type: 'text', validation: {}, value: '' },
+    ] }]
+    byKey(s.article, 'hero').fields[0].flexible = mk()
+    byKey(s.blocks, 'hero').fields[0].flexible = mk()
+    return s
+  }
+
+  it('巢狀 flexible：刪子欄位、改子欄位 type、改子欄位 validation 都被抓到', () => {
+    expect(validateAddOnly(nested(), nested())).toEqual([])
+    const del = nested(); byKey(del.article, 'hero').fields[0].flexible[0].fields.pop()
+    expect(validateAddOnly(nested(), del).join('\n')).toContain('cap')
+    const ty = nested(); byKey(ty.blocks, 'hero').fields[0].flexible[0].fields[0].type = 'text'
+    const r = validateAddOnly(nested(), ty).join('\n')
+    expect(r).toContain('img')
+    expect(r).toContain('type')
+    const va = nested(); byKey(va.article, 'hero').fields[0].flexible[0].fields[1].validation = { required: true }
+    expect(validateAddOnly(nested(), va).join('\n')).toContain('validation')
+    const gone = nested(); byKey(gone.article, 'hero').fields[0].flexible = []
+    expect(validateAddOnly(nested(), gone).join('\n')).toContain('item')
+  })
+
+  it('addField：頂層同 key 區塊已有該欄位 → errors', () => {
+    const s = single()
+    byKey(s.blocks, 'hero').fields.push({ id: 'field-x', key: 'subtitle', type: 'text' })
+    const r = applyChanges(s, [{ op: 'addField', location: 'article', blockKey: 'hero', field }])
+    expect('errors' in r).toBe(true)
+    expect((r as any).errors[0]).toContain('subtitle')
+  })
+
+  it('addBlock：頂層有同 key（不分 location）或另一側已有同 key → errors', () => {
+    const r = applyChanges(single(), [{ op: 'addBlock', location: 'article', block: { key: 'post_meta', fields: [] } }])
+    expect('errors' in r).toBe(true)
+    const noLoc = single(); delete byKey(noLoc.blocks, 'hero').location
+    expect('errors' in applyChanges(noLoc, [{ op: 'addBlock', location: 'aside', block: { key: 'hero', fields: [] } }])).toBe(true)
+    expect('errors' in applyChanges(cdict(), [{ op: 'addBlock', location: 'article', block: { key: 'post_meta', fields: [] } }])).toBe(true)
+  })
+
+  it('validateAddOnly：既有頂層區塊的 location 被改 → 抓到', () => {
+    const a = single(); byKey(a.blocks, 'post_meta').location = 'article'
+    const r = validateAddOnly(single(), a).join('\n')
+    expect(r).toContain('location')
+    expect(r).toContain('post_meta')
+  })
+})
+
