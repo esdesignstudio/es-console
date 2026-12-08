@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  checkDraft, draftFingerprint, prepareCollectionBody, recordDraftMark, setSnapshotAfterVersion, snapshotBefore,
+  checkDraft, draftFingerprint, prepareCollectionBody, prepareSingleBody, recordDraftMark, setSnapshotAfterVersion, snapshotBefore,
   toFullCategoryBlocks, uniqueSlug, withSiteLock, type DraftKey,
 } from '../../layers/dcsn/server/utils/content'
 import { stableHash } from '../../layers/dcsn/server/utils/secret'
@@ -140,6 +140,15 @@ describe('collection 寫入 body', () => {
 
   it('GET 沒帶 language 時用呼叫端給的語系', () => {
     expect(prepareCollectionBody({ version: 1 }, content, 'translation_id', 'en_US')).toMatchObject({ language: 'en_US' })
+  })
+})
+
+describe('single 寫入 body', () => {
+  const content = { article: [], aside: [] }
+  it('language_relation 是 map 就原樣帶回；null、缺欄位、陣列都不帶；永遠不帶 translation_id', () => {
+    expect(prepareSingleBody({ version: 2, language_relation: { en_US: 'x' }, translation_id: 't' }, content, 'zh-TW')).toMatchObject({ version: 2, language: 'zh-TW', language_relation: { en_US: 'x' } })
+    expect('translation_id' in prepareSingleBody({ version: 2, translation_id: 't' }, content)).toBe(false)
+    for (const lr of [null, undefined, [], 'x']) expect('language_relation' in prepareSingleBody({ version: 2, language_relation: lr }, content)).toBe(false)
   })
 })
 

@@ -24,8 +24,8 @@ const article = (text: string, slug?: string) => [
   { key: 'default', fields: [{ key: 'title', value: text }, ...(slug ? [{ key: 'slug', value: slug }] : [])] },
 ]
 const homeKey = 'home/zh-TW'
-// single 的 GET 沒有頂層 translation_id（endpoints.md「Single page 寫入流程」：{article, aside, blocks, version, draft?, language_relation?}）
-const freshHome = () => ({ article: article('舊首頁'), aside: [], blocks: [], version: 7, draft: null, language_relation: { en_US: 'x' } })
+// single 的 GET 沒有頂層 translation_id（endpoints.md「Single page 寫入流程」：{article, aside, blocks, version, draft?, language_relation?}）；預設不帶 language_relation
+const freshHome = () => ({ article: article('舊首頁'), aside: [], blocks: [], version: 7, draft: null })
 
 beforeAll(async () => {
   fake = await startFakeDcsn({
@@ -228,6 +228,32 @@ describe('MCP 寫入工具', () => {
     expect('language_relation' in body).toBe(false)
     expect('translation_id' in body).toBe(false)
     expect(body).toMatchObject({ version: 7, language: 'zh-TW' })
+  })
+
+  it('single：GET 有 language_relation map → 原樣帶回、不含 translation_id、只 POST 一次、visible 照 docs 帶 true', async () => {
+    fake.state.relationMode = 'language_relation'
+    Object.assign(home(), { language_relation: { en_US: 'home-en' } })
+    expect(json(await writeHome()).written).toBe(true)
+    expect(posts('/dcsn/single/home')).toHaveLength(1)
+    const body = posts('/dcsn/single/home')[0]!.body as Record<string, unknown>
+    expect(body.language_relation).toEqual({ en_US: 'home-en' })
+    expect('translation_id' in body).toBe(false)
+    expect(body.visible).toBe(true)
+  })
+
+  it('single：GET 的 language_relation 是 null 或缺欄位 → body 不含 language_relation；GET 有 visible 就沿用', async () => {
+    Object.assign(home(), { language_relation: null, visible: false })
+    expect(json(await writeHome('a')).written).toBe(true)
+    let body = posts('/dcsn/single/home')[0]!.body as Record<string, unknown>
+    expect('language_relation' in body).toBe(false)
+    expect('translation_id' in body).toBe(false)
+    expect(body.visible).toBe(false)
+    delete (home() as Record<string, unknown>).language_relation
+    fake.calls.length = 0
+    expect(json(await writeHome('b')).written).toBe(true)
+    body = posts('/dcsn/single/home')[0]!.body as Record<string, unknown>
+    expect('language_relation' in body).toBe(false)
+    expect(posts('/dcsn/single/home')).toHaveLength(1)
   })
 
   it('每次寫入都記操作紀錄，changes 不含內容全文', async () => {

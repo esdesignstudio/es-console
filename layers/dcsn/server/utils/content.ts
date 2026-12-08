@@ -178,12 +178,15 @@ export function prepareCollectionBody(
 }
 
 /**
- * 單頁（single）的寫入 body：不帶任何語系關聯欄位。endpoints.md 的 single GET 回應沒有頂層 translation_id，
- * 看不出新舊版；新版站台帶 language_relation 會被拒，帶一個補成 {} 的又可能清掉語系關聯，所以兩個都不送。
+ * 單頁（single）的寫入 body：endpoints.md「Single page 寫入流程」的 POST body 範例帶 language_relation 與 visible。
+ * single 的 GET 沒有頂層 translation_id，看不出新舊版，所以不做模式偵測、不補 {}、不加 translation_id：
+ * GET 的 language_relation 是 map 就原樣帶回（避免舊版清空語系關聯），null 或缺欄位就不帶。
+ * visible 沿用 GET 的值，沒有就照 docs 範例帶 true（prepareCollectionBody 已處理）。
  */
 export function prepareSingleBody(getResponse: unknown, content: { article: unknown, aside: unknown, blocks?: unknown }, lang?: string): Record<string, unknown> {
   const { translation_id: _t, language_relation: _l, ...body } = prepareCollectionBody(getResponse, content, 'translation_id', lang)
-  return body
+  const lr = isObj(getResponse) ? getResponse.language_relation : undefined
+  return isObj(lr) ? { ...body, language_relation: lr } : body
 }
 
 const relationModes = new Map<string, RelationMode>()
