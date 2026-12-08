@@ -1,6 +1,6 @@
 # es-console
 
-ES 對外服務的內部管理台（Nuxt 4 + @nuxt/ui，純前端 SPA + Nitro 伺服器端 API）。模組：AI（管理 es-ai 的站台、額度、金鑰、授權碼與用量匯出）、工具（SEO 檢查、網頁轉 Figma，2026-12-04 從 studio-core 搬來）。架構與規則見 `CLAUDE.md`，設計見 es-ai-service 的 `docs/superpowers/specs/2026-12-02-es-console-design.md`。
+ES 對外服務的內部管理台（Nuxt 4 + @nuxt/ui，純前端 SPA + Nitro 伺服器端 API）。模組：AI（管理 es-ai 的站台、額度、金鑰、授權碼與用量匯出）、工具（SEO 檢查、網頁轉 Figma，2026-12-04 從 studio-core 搬來）、臘腸狗（dcsn CMS 的遠端 MCP，讓 claude.ai 協助 PM 上稿）。架構與規則見 `CLAUDE.md`，設計見 es-ai-service 的 `docs/superpowers/specs/2026-12-02-es-console-design.md`。
 
 > **正式環境的每一步都要 Les 同意後才做**（動 ss-uat、nginx、DNS、憑證、StudioCore 正式站都一樣）。本文件只是步驟，不是授權。密碼、金鑰、授權碼的值不寫進任何文件、log 或 commit。
 
@@ -45,6 +45,9 @@ pnpm build        # 正式建置，輸出 .output/
 | `NUXT_FIGMA_PLUGIN_SECRET` | Figma 外掛 token 簽章金鑰，至少 32 字元；換掉所有外掛都要重新連結 |
 | `FIGMA_CAPTURE_ENABLED` | 網頁轉 Figma 總開關，出口封鎖驗證通過後才設 `true` |
 | `NUXT_FIGMA_CAPTURE_RETENTION_DAYS` | 擷取保留天數，預設 90 |
+| `DCSN_MCP_ENABLED` | 臘腸狗 MCP 總開關，預設 `false`；compose 帶進 `NUXT_DCSN_MCP_ENABLED` |
+| `NUXT_DCSN_SECRET_KEY` | 專用帳號密碼的加密金鑰，至少 32 字元；換掉後所有站台要重新輸入專用帳號密碼 |
+| `NUXT_DCSN_RETENTION_DAYS` | 內容快照與 schema 備份保留天數，預設 90 |
 
 `DEV_FAKE_LOGIN` 只給本機 `pnpm dev`，正式 `.env` 不要放。
 
@@ -139,6 +142,30 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 ### 更新
 
 重新打包上傳、解開（不要覆蓋 `.env`），再 `docker compose -p es-console up -d --build`。
+
+## 臘腸狗 MCP（`layers/dcsn`，2026-12-08）
+
+讓 claude.ai 透過遠端 MCP（`https://console.e-s.tw/mcp`）協助 PM 讀取與上稿臘腸狗（dcsn CMS）站台。**部署、改 nginx、開總開關都要 Les 明確同意。**
+
+### 運作方式
+- console 在「臘腸狗」選單管理站台（網址與專用帳號）、連線、上傳區、內容快照、schema 計畫與備份。每個站台預設關閉，PM 要在 console「打開」才能被 AI 操作（預設 4 小時，可選 1、4、8 小時，到時自動關閉）。
+- AI 工具：讀取（`list_sites`、`site_overview`、`get_schema`、`read_content`、`list_media`、`list_categories`）、寫入（`write_single_draft`、`save_collection_item`、`publish`）、媒體（`upload_media_from_url`、`upload_dropped_media`、`create_category_node`）、schema（`propose_schema_change`、`propose_taxonomy`、`get_plan`、`execute_plan`）。
+- 寫入預設只存草稿；寫入前先存內容快照，可在 console 還原。發布要 PM 明確同意。
+- 改 schema 只能提計畫，由 PM 在 console 核准（計畫 30 分鐘內有效），執行前自動備份，備份可還原。schema 只增不減。
+- 上傳區：PM 在 console 把檔案丟進去拿到 6 碼代碼，AI 用 `upload_dropped_media` 上傳到站台媒體庫。單檔上限 20MB、一次最多 10 檔，7 天後刪除。
+- OAuth：access token 1 小時；refresh token 30 天，每次使用都換發新的；授權碼 10 分鐘且只能用一次；只接受 PKCE S256。PM 可在「連線」頁撤銷，撤銷後下一次呼叫回 401。
+- 排程：每天 04:15（容器 `TZ=Asia/Taipei`）執行 `cleanup:dcsn`，清掉超過保留天數的快照、備份與過期上傳檔。
+
+### 環境變數與主機設定
+- 環境變數見上表（`DCSN_MCP_ENABLED`、`NUXT_DCSN_SECRET_KEY`、`NUXT_DCSN_RETENTION_DAYS`）。`NUXT_DCSN_SECRET_KEY` 用 `openssl rand -hex 32` 產生，只放主機 `.env`，不貼進聊天或文件。
+- 管理員角色判斷：`layers/dcsn/server/utils/sites.ts` 的 `DCSN_ADMIN_ROLES`，目前只有 `admin`，實測後依實際角色字串補上（見實測清單第 1 項）。
+- nginx：`deploy/nginx-console.conf` 已加上三組 `limit_req_zone` 與五個 location。**主機上的檔案已被 certbot 改過，不要整份覆蓋**，只把新的 `limit_req_zone`（server 外）與 location（加進 `listen 443` 的 server）手動加進去，`nginx -t` 通過後再 reload。
+  - 對外開放：`/mcp`（20r/s、讀取逾時 120 秒）、`/.well-known/oauth-*`、`/oauth/token`（每分鐘 30 次）、`/oauth/register`（每分鐘 5 次）。
+  - 白名單內：`/oauth/authorize`（授權頁）、`/dcsn/*`、`/api/dcsn/*`。`/api/dcsn/drops` 單獨一段，`client_max_body_size 201m`（10 檔 × 20MB）。
+- 上線前對 `/mcp` 的白名單外驗證：`/mcp` 沒帶 token 應回 401（不是 403）；`/oauth/authorize`、`/dcsn/sites`、`/api/dcsn/sites` 應回 403。
+
+### 實測
+部署到 SIT 後照 `docs/superpowers/plans/2026-12-08-dcsn-mcp-sit-checklist.md` 逐項檢查。**不要在正式站測 schema 改動。**
 
 ## 驗收清單（部署後；以下尚未執行）
 
