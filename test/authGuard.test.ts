@@ -35,4 +35,11 @@ describe('authDecision', () => {
     expect(authDecision('/api/figma-pluginx', false)).toBe('unauthorized')
     expect(authDecision('/api/tools/figma-plugin/link-code', false)).toBe('unauthorized')
   })
+  it('MCP 與 OAuth 的機器端點不用 session，授權頁要登入', () => {
+    for (const p of ['/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server', '/oauth/token', '/oauth/register'])
+      expect(authDecision(p, false)).toBe('allow')
+    expect(authDecision('/oauth/authorize?client_id=x', false)).toBe('login')
+    expect(authDecision('/mcpx', false)).toBe('login')
+    expect(authDecision('/api/dcsn/sites', false)).toBe('unauthorized')
+  })
 })

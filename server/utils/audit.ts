@@ -6,6 +6,11 @@ import mongoose from 'mongoose'
 import { connectDb } from './db'
 
 export type AuditAction = 'site.create' | 'site.update' | 'site.suspend' | 'site.resume' | 'site.setKey' | 'site.rotateToken' | 'usage.export' | 'seo.deleteHistory' | 'figma.deleteCapture' | 'figma.revokeToken'
+  | 'dcsn.site.create' | 'dcsn.site.update' | 'dcsn.site.open' | 'dcsn.site.close'
+  | 'dcsn.content.write' | 'dcsn.content.create' | 'dcsn.content.publish' | 'dcsn.content.restore'
+  | 'dcsn.media.upload' | 'dcsn.media.drop' | 'dcsn.category.create'
+  | 'dcsn.schema.propose' | 'dcsn.schema.approve' | 'dcsn.schema.reject' | 'dcsn.schema.execute' | 'dcsn.schema.restore'
+  | 'dcsn.oauth.connect' | 'dcsn.oauth.revoke'
 
 export interface AuditInput {
   actor: { sub: string; name: string }
