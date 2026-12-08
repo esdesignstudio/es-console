@@ -1,0 +1,129 @@
+process.env.TOOLS_ALLOW_PRIVATE = '1'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { dcsnRequest } from '../../layers/dcsn/server/utils/http'
+import { encryptSecret } from '../../layers/dcsn/server/utils/secret'
+import { DcsnAuthError, DcsnSession, dropSession, getSession, type SiteCredentials } from '../../layers/dcsn/server/utils/session'
+import { startFakeDcsn, type FakeDcsn } from './fakeDcsn'
+
+const KEY = 'k'.repeat(32)
+const PW = 'secret-pw-123'
+let fake: FakeDcsn
+let t = 1_000_000
+const now = () => t
+
+const cred = (over: Partial<SiteCredentials> = {}, pw = PW): SiteCredentials =>
+  ({ siteId: 's1', backendUrl: fake.base, username: 'dev', passwordEnc: encryptSecret(pw, KEY), ...over })
+const logins = () => fake.calls.filter(c => c.path === '/dcsn/login').length
+const someoneElseLogsIn = () => dcsnRequest(fake.base, 'POST', '/dcsn/login', { body: { form: { username: 'dev', password: PW } } })
+
+beforeAll(async () => {
+  fake = await startFakeDcsn({
+    now,
+    users: { dev: { password: PW, role: 'developer' }, locked: { password: 'x', role: 'developer' } },
+    routes: { 'GET /dcsn/always401': (_r, ctx) => ctx.send(401, { error: 'unauthorized' }) },
+  })
+})
+afterAll(() => fake.close())
+
+describe('DcsnSession', () => {
+  it('並行請求只登入一次', async () => {
+    const before = logins()
+    const s = new DcsnSession(cred(), KEY, now)
+    await Promise.all([1, 2, 3].map(() => s.call('GET', '/dcsn/get_login_user')))
+    expect(logins() - before).toBe(1)
+  })
+
+  it('token 會重用，不重複登入', async () => {
+    const s = new DcsnSession(cred(), KEY, now)
+    await s.call('GET', '/dcsn/get_login_user')
+    const before = logins()
+    const r = await s.call('GET', '/dcsn/get_login_user')
+    expect(r.status).toBe(200)
+    expect(logins()).toBe(before)
+  })
+
+  it('401 後只重登一次', async () => {
+    const s = new DcsnSession(cred(), KEY, now)
+    await s.call('GET', '/dcsn/get_login_user')
+    await someoneElseLogsIn()
+    const before = logins()
+    const r = await s.call('GET', '/dcsn/get_login_user')
+    expect(r.status).toBe(200)
+    expect(logins() - before).toBe(1)
+  })
+
+  it('並行請求同時遇到 401 也只重登一次', async () => {
+    const s = new DcsnSession(cred(), KEY, now)
+    await s.call('GET', '/dcsn/get_login_user')
+    await someoneElseLogsIn()
+    const before = logins()
+    const rs = await Promise.all([1, 2, 3].map(() => s.call('GET', '/dcsn/get_login_user')))
+    expect(rs.every(r => r.status === 200)).toBe(true)
+    expect(logins() - before).toBe(1)
+  })
+
+  it('重登後仍 401 → UNAUTHORIZED_AFTER_RELOGIN，並進入 30 分鐘封鎖', async () => {
+    const s = new DcsnSession(cred(), KEY, now)
+    await expect(s.call('GET', '/dcsn/always401')).rejects.toMatchObject({ code: 'UNAUTHORIZED_AFTER_RELOGIN' })
+    const before = logins()
+    await expect(s.call('GET', '/dcsn/get_login_user')).rejects.toMatchObject({ code: 'LOGIN_BLOCKED' })
+    expect(logins()).toBe(before)
+  })
+
+  it('登入失敗後 30 分鐘內不再嘗試', async () => {
+    const s = new DcsnSession(cred({}, 'wrong'), KEY, now)
+    await expect(s.call('GET', '/dcsn/get_login_user')).rejects.toMatchObject({ code: 'LOGIN_FAILED' })
+    const n = logins()
+    await expect(s.call('GET', '/dcsn/get_login_user')).rejects.toMatchObject({ code: 'LOGIN_BLOCKED' })
+    expect(logins()).toBe(n)
+    t += 30 * 60_000 + 1000
+    await expect(s.call('GET', '/dcsn/get_login_user')).rejects.toMatchObject({ code: 'LOGIN_FAILED' })
+    expect(logins()).toBe(n + 1)
+  })
+
+  it('account_locked → ACCOUNT_LOCKED（依回應內容判斷）', async () => {
+    for (let i = 0; i < 5; i++) {
+      await dcsnRequest(fake.base, 'POST', '/dcsn/login', { body: { form: { username: 'locked', password: 'bad' } } })
+    }
+    const s = new DcsnSession(cred({ username: 'locked' }, 'x'), KEY, now)
+    await expect(s.call('GET', '/dcsn/get_login_user')).rejects.toMatchObject({ code: 'ACCOUNT_LOCKED' })
+    await expect(s.call('GET', '/dcsn/get_login_user')).rejects.toMatchObject({ code: 'LOGIN_BLOCKED' })
+  })
+
+  it('網路錯誤原樣丟出，不觸發封鎖', async () => {
+    const s = new DcsnSession(cred({ backendUrl: 'http://127.0.0.1:1' }), KEY, now)
+    await expect(s.call('GET', '/dcsn/get_login_user')).rejects.toMatchObject({ code: 'NETWORK' })
+    await expect(s.call('GET', '/dcsn/get_login_user')).rejects.toMatchObject({ code: 'NETWORK' })
+  })
+
+  it('invalidate 後會重新登入', async () => {
+    const s = new DcsnSession(cred(), KEY, now)
+    await s.call('GET', '/dcsn/get_login_user')
+    const before = logins()
+    s.invalidate()
+    await s.call('GET', '/dcsn/get_login_user')
+    expect(logins() - before).toBe(1)
+  })
+
+  it('錯誤訊息不含密碼、帳號或 token', async () => {
+    const s = new DcsnSession(cred({}, 'wrong-pw-xyz'), KEY, now)
+    const e = await s.call('GET', '/dcsn/get_login_user').catch(x => x) as DcsnAuthError
+    expect(e).toBeInstanceOf(DcsnAuthError)
+    expect(`${e.message} ${e.stack}`).not.toContain('wrong-pw-xyz')
+    expect(e.message).not.toContain('dev')
+    const s2 = new DcsnSession(cred(), KEY, now)
+    const e2 = await s2.call('GET', '/dcsn/always401').catch(x => x) as DcsnAuthError
+    expect(e2.message).not.toMatch(/fake\./)
+    expect(e2.message).not.toContain(PW)
+  })
+})
+
+describe('getSession / dropSession', () => {
+  it('同 siteId 共用同一個實例，drop 後重建', () => {
+    const a = getSession(cred({ siteId: 'shared' }), KEY)
+    expect(getSession(cred({ siteId: 'shared' }), KEY)).toBe(a)
+    expect(getSession(cred({ siteId: 'other' }), KEY)).not.toBe(a)
+    dropSession('shared')
+    expect(getSession(cred({ siteId: 'shared' }), KEY)).not.toBe(a)
+  })
+})
