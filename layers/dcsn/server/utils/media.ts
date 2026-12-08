@@ -12,6 +12,7 @@ import { ToolError, cmsCall } from './mcp/context'
 import { shortCode } from './secret'
 import type { DcsnSession } from './session'
 import { assertDcsnAuditReady, type SitesDeps } from './sites'
+import { findUnsafeSvg } from './svgSafety'
 
 export const MAX_MEDIA_BYTES = 20 * 1024 * 1024
 export const MAX_DROP_FILES = 10
@@ -68,12 +69,13 @@ export function sanitizeMediaFilename(raw: string, contentType: string): string 
 
 // ---- 從公開網址抓圖 ----
 
-export type MediaFetchCode = 'BLOCKED_URL' | 'TOO_LARGE' | 'BAD_TYPE' | 'TIMEOUT' | 'TOO_MANY_REDIRECTS' | 'HTTP_ERROR' | 'NETWORK'
+export type MediaFetchCode = 'BLOCKED_URL' | 'TOO_LARGE' | 'BAD_TYPE' | 'UNSAFE_SVG' | 'TIMEOUT' | 'TOO_MANY_REDIRECTS' | 'HTTP_ERROR' | 'NETWORK'
 
 const FETCH_MESSAGES: Record<MediaFetchCode, string> = {
   BLOCKED_URL: '這個網址不是公開網址（或轉址到了非公開網址），已被擋下。請換一個公開的圖片網址。',
   TOO_LARGE: '檔案超過 20MB，無法上傳。請換小一點的檔案。',
   BAD_TYPE: `這個網址的內容不是支援的檔案類型（只接受 ${TYPE_LABEL}）。`,
+  UNSAFE_SVG: '這個 SVG 含有可執行的程式碼，為了安全不接受。',
   TIMEOUT: '下載圖片逾時，請稍後再試。',
   TOO_MANY_REDIRECTS: '這個網址轉址太多次（最多 3 次），請換一個網址。',
   HTTP_ERROR: '圖片網址回應失敗（不是成功的回應），請確認網址。',
@@ -83,8 +85,8 @@ const FETCH_MESSAGES: Record<MediaFetchCode, string> = {
 /** 抓圖失敗：訊息是給 AI 的中文說明；code 給操作紀錄與測試用。 */
 export class MediaFetchError extends ToolError {
   code: MediaFetchCode
-  constructor(code: MediaFetchCode) {
-    super(FETCH_MESSAGES[code])
+  constructor(code: MediaFetchCode, detail?: string) {
+    super(detail ? `${detail}。請換一個檔案，或轉成 PNG 再上傳。` : FETCH_MESSAGES[code])
     this.name = 'MediaFetchError'
     this.code = code
   }
@@ -150,6 +152,8 @@ export async function fetchPublicImage(rawUrl: string, opts: { timeoutMs?: numbe
       // 標頭只是宣告；內容也要真的是允許的類型（擋掉標頭說 PNG、內容是 HTML 的情況）
       const sniffed = sniffMediaType(res.data)
       if (!sniffed) throw new MediaFetchError('BAD_TYPE')
+      const unsafe = sniffed === 'image/svg+xml' ? findUnsafeSvg(res.data) : null
+      if (unsafe) throw new MediaFetchError('UNSAFE_SVG', unsafe)
       const last = url.pathname.split('/').filter(Boolean).pop() ?? ''
       return { data: res.data, contentType: sniffed, filename: sanitizeMediaFilename(last, sniffed) }
     }
@@ -168,6 +172,9 @@ export async function fetchPublicImage(rawUrl: string, opts: { timeoutMs?: numbe
 export type MediaObject = Record<string, unknown> & { _id: string }
 
 export async function uploadToDcsn(session: DcsnSession, file: { filename: string, contentType: string, data: Buffer }): Promise<MediaObject> {
+  // 送進客戶站媒體庫前最後一道檢查（抓網址、上傳區都會經過這裡；也擋掉檢查上線前就存進上傳區的檔案）
+  const unsafe = file.contentType === 'image/svg+xml' ? findUnsafeSvg(file.data) : null
+  if (unsafe) throw new MediaFetchError('UNSAFE_SVG', unsafe)
   // endpoints.md「Media 庫」：multipart 欄位名只認 `file`（`files`、`media` 都會 400 error.media_not_found）
   const res = await cmsCall(session, 'POST', '/dcsn/media/upload', {
     body: { multipart: { field: 'file', filename: file.filename, contentType: file.contentType, data: file.data } },
@@ -264,6 +271,8 @@ export async function createDrops(
     if (f.data.length > MAX_MEDIA_BYTES) throw badRequest(`${shown} 超過 20MB`)
     const type = sniffMediaType(f.data)
     if (!type) throw badRequest(`${shown} 不是支援的檔案類型（只接受 ${TYPE_LABEL}）`)
+    const unsafe = type === 'image/svg+xml' ? findUnsafeSvg(f.data) : null
+    if (unsafe) throw badRequest(`${shown}：${unsafe}。請換一個檔案，或轉成 PNG 再上傳`)
     return { filename: sanitizeMediaFilename(f.filename, type), contentType: type, data: f.data }
   })
   await assertDcsnAuditReady(d)

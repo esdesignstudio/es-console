@@ -51,7 +51,7 @@ const mediaChanges = (m: MediaObject, file: { filename: string, contentType: str
 export function registerMediaTools(server: McpServer, ctx: McpContext): void {
   server.registerTool('upload_media_from_url', {
     title: '從網址上傳媒體',
-    description: '把一個公開網址上的圖片或 PDF（JPG、PNG、WebP、GIF、SVG、PDF，20MB 以內）下載後上傳到站台的媒體庫。只能抓公開網路上的網址，內網、本機位址會被擋。回傳完整的 media 物件（_id、name、path、alt 等），可以直接放進內容的 media 欄位 value 陣列。這會在媒體庫新增一個檔案。',
+    description: '把一個公開網址上的圖片或 PDF（JPG、PNG、WebP、GIF、SVG、PDF，20MB 以內）下載後上傳到站台的媒體庫。只能抓公開網路上的網址，內網、本機位址會被擋。含 script、事件屬性（onload 等）、javascript: 網址或 foreignObject 的 SVG 會被拒絕，遇到時請改用 PNG。回傳完整的 media 物件（_id、name、path、alt 等），可以直接放進內容的 media 欄位 value 陣列。這會在媒體庫新增一個檔案。',
     inputSchema: { site: SITE, url: z.string().min(1).max(2000).describe('公開的圖片或 PDF 網址（http 或 https）'), alt: ALT },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   }, ({ site, url, alt }) => runTool(async () => {

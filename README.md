@@ -153,6 +153,7 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 - 寫入預設只存草稿；寫入前先存內容快照，可在 console 還原。發布要 PM 明確同意。
 - 改 schema 只能提計畫，由 PM 在 console 核准（計畫 30 分鐘內有效），執行前自動備份，備份可還原。schema 只增不減。
 - 上傳區：PM 在 console 把檔案丟進去拿到 6 碼代碼，AI 用 `upload_dropped_media` 上傳到站台媒體庫。單檔上限 20MB、一次最多 10 檔，7 天後刪除。
+- SVG 安全檢查（`layers/dcsn/server/utils/svgSafety.ts`）：含 `<script>`、`on*=` 事件屬性、`javascript:` 網址（含實體編碼、夾空白的變形）、`<foreignObject>` 或 DTD 自訂實體的 SVG 一律拒絕（上傳區、從網址抓、送進媒體庫前各檢查一次），避免在客戶的媒體網域留下 stored XSS。寧可誤擋，被擋時請轉成 PNG。
 - OAuth：access token 1 小時；refresh token 30 天，每次使用都換發新的；授權碼 10 分鐘且只能用一次；只接受 PKCE S256。每條連線（grant）另有**絕對壽命 90 天**（`GRANT_MAX_AGE_MS`，`layers/dcsn/server/utils/oauth/token.ts`），從授權起算，refresh 換發不延長，到期後 claude.ai 會被要求重新連線（要在公司網路內重新按允許）。PM 可在「我的連線」頁撤銷，撤銷後下一次呼叫回 401。
 - redirect_uri 白名單（`REDIRECT_HOST_ALLOWLIST`，`layers/dcsn/server/utils/oauth/clients.ts`）：動態註冊與授權時都檢查，只接受
   - `https://claude.ai/...`、`https://claude.com/...`：只收 https、預設埠、主機名完全相同，**不含子網域**（claude.ai 連接器的回呼是 `https://claude.ai/api/mcp/auth_callback`）；

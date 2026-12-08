@@ -24,7 +24,7 @@
         >
           <UIcon name="i-lucide-upload" class="size-6" />
           <p class="sc-name-main">把圖片或 PDF 拖到這裡，或點一下選檔案</p>
-          <p class="sc-soft">JPG、PNG、WebP、GIF、SVG、PDF；單檔 20MB 以內，一次最多 10 個，7 天後自動刪除</p>
+          <p class="sc-soft">JPG、PNG、WebP、GIF、SVG、PDF；單檔 20MB 以內，一次最多 10 個，7 天後自動刪除。含 script 或事件屬性的 SVG 會被拒絕</p>
           <UButton v-if="uploading" loading size="sm" variant="outline" color="neutral" label="上傳中" @click.stop />
         </div>
         <input ref="picker" type="file" class="hidden" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml,application/pdf" @change="onPick">

@@ -7,11 +7,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { stubNitroGlobals } from '../figma-capture/nitroGlobals'
-import { buildMcpContext } from '../../layers/dcsn/server/utils/mcp/context'
+import { ToolError, buildMcpContext } from '../../layers/dcsn/server/utils/mcp/context'
 import { buildMcpServer } from '../../layers/dcsn/server/utils/mcp/server'
 import { encryptSecret } from '../../layers/dcsn/server/utils/secret'
 import { dropDcsnSession, getDcsnSession } from '../../layers/dcsn/server/utils/session'
 import { siteCredentials } from '../../layers/dcsn/server/utils/sites'
+import { findUnsafeSvg } from '../../layers/dcsn/server/utils/svgSafety'
 import { createDrops, fetchPublicImage, fsDropFiles, listMyDrops, sniffMediaType, uploadToDcsn, type DropDeps } from '../../layers/dcsn/server/utils/media'
 import { runDcsnCleanup } from '../../layers/dcsn/server/utils/cleanup'
 import type { DcsnDeps } from '../../layers/dcsn/server/utils/deps'
@@ -47,6 +48,7 @@ beforeAll(async () => {
       'GET /img/page.html': () => serve('text/html', HTML),
       'GET /img/liar.png': () => serve('image/png', HTML), // content-type 說是 PNG，內容其實是 HTML
       'GET /img/logo.svg': () => serve('image/svg+xml', SVG),
+      'GET /img/evil.svg': () => serve('image/svg+xml', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>')),
       'GET /img/r1': () => ({ status: 302, headers: { Location: '/img/r2' } }),
       'GET /img/r2': () => ({ status: 302, headers: { Location: '/img/ok.png' } }),
       'GET /img/loop': () => ({ status: 302, headers: { Location: '/img/loop' } }),
@@ -174,6 +176,72 @@ describe('sniffMediaType', () => {
     expect(sniffMediaType(SVG)).toBe('image/svg+xml')
     expect(sniffMediaType(HTML)).toBeNull()
     expect(sniffMediaType(Buffer.from('<html><svg></svg></html>'))).toBeNull()
+  })
+})
+
+describe('SVG 安全檢查（擋含 script 的 SVG）', () => {
+  const svg = (inner: string, attrs = '') => Buffer.from(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"${attrs}>${inner}</svg>`)
+  it('一般 SVG（路徑、漸層、內部 #錨點、外部 https 連結、文字）照常通過', () => {
+    expect(findUnsafeSvg(SVG)).toBeNull()
+    expect(findUnsafeSvg(svg('<defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs><path d="M0 0h10v10z" fill="url(#g)" stroke-linejoin="round"/><use href="#g"/><a href="https://example.com"><text>Click on the logo</text></a><style>.a{fill:red}</style>', ' viewBox="0 0 10 10" version="1.1"'))).toBeNull()
+  })
+  it('<script>：各種大小寫、命名空間前綴、標籤前空白都擋', () => {
+    for (const inner of ['<script>alert(1)</script>', '<SCRIPT>alert(1)</SCRIPT>', '<ScRiPt xlink:href="x.js"/>', '<svg:script>alert(1)</svg:script>', '<html:script xmlns:html="http://www.w3.org/1999/xhtml">x</html:script>', '< script>x</script>'])
+      expect(findUnsafeSvg(svg(inner)), inner).toMatch(/script/)
+  })
+  it('on* 事件屬性：大小寫、屬性前換行或 tab、等號前後空白、命名空間前綴都擋', () => {
+    for (const [inner, attrs] of [
+      ['', ' onload="alert(1)"'], ['', ' ONLOAD="alert(1)"'], ['', '\nonload="alert(1)"'], ['', '\tonLoad = "alert(1)"'],
+      ['<rect width="1" height="1" onclick="x()"/>', ''], ['<rect/onmouseover="x()"/>', ''], ['<image href="a.png" onerror=\'x()\'/>', ''],
+      ['<a xlink:onclick="x()">a</a>', ''], ['<animate onbegin="x()"/>', ''],
+      ['<set attributeName="onmouseover" to="alert(1)"/>', ''],
+    ] as const)
+      expect(findUnsafeSvg(svg(inner, attrs)), inner + attrs).toMatch(/事件/)
+  })
+  it('javascript: 網址：href、xlink:href、大小寫、中間夾空白或換行、實體編碼的變形都擋', () => {
+    for (const inner of [
+      '<a href="javascript:alert(1)">x</a>', '<a xlink:href="JavaScript:alert(1)">x</a>', '<a href=" java\nscript:alert(1)">x</a>',
+      '<a href="java\tscript:alert(1)">x</a>', '<a href="&#106;avascript:alert(1)">x</a>', '<a href="&#x6A;&#x61;vascript&#58;alert(1)">x</a>',
+      '<a href="&#0000106;avascript:alert(1)">x</a>', '<a href="javascript&colon;alert(1)">x</a>', '<a href="jav&#x09;ascript:alert(1)">x</a>',
+      '<animate attributeName="href" values="javascript:alert(1)"/>', '<a href="javascript&#x3A;x">x</a>',
+    ])
+      expect(findUnsafeSvg(svg(inner)), inner).toMatch(/javascript/)
+  })
+  it('<foreignObject>：大小寫與前綴都擋', () => {
+    for (const inner of ['<foreignObject><div>x</div></foreignObject>', '<FOREIGNOBJECT/>', '<svg:foreignObject/>'])
+      expect(findUnsafeSvg(svg(inner)), inner).toMatch(/foreignObject/)
+  })
+  it('DTD 自訂實體（可用來把 javascript: 藏起來）也擋', () => {
+    const doc = Buffer.from('<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY j "javascript:">]><svg xmlns="http://www.w3.org/2000/svg"><a href="&j;alert(1)">x</a></svg>')
+    expect(findUnsafeSvg(doc)).toMatch(/實體/)
+  })
+  it('上傳區：含 script 的 SVG → 400，中文說明原因，不存檔', async () => {
+    const bad = svg('<script>alert(1)</script>')
+    const made: { statusCode: number, message: string }[] = []
+    vi.stubGlobal('createError', (o: { statusCode: number, message: string }) => { made.push(o); return Object.assign(new Error(o.message), o) })
+    try {
+      const e = await createDrops(depsFor(), { sub: 'u1', name: 'PM 小明' }, [{ filename: 'logo.svg', data: bad }]).catch(x => x)
+      expect(e).toMatchObject({ statusCode: 400 })
+    } finally {
+      stubNitroGlobals({})
+    }
+    expect(made[0]!.message).toContain('logo.svg')
+    expect(made[0]!.message).toMatch(/<script>.*不接受/)
+    expect(drops.rows).toHaveLength(0)
+    expect(await readdir(dir)).toHaveLength(0)
+    // 一般 SVG 可以
+    expect(await createDrops(depsFor(), { sub: 'u1', name: 'PM 小明' }, [{ filename: 'ok.svg', data: SVG }])).toHaveLength(1)
+  })
+  it('從網址抓：含事件屬性的 SVG → UNSAFE_SVG，不上傳', async () => {
+    await expect(fetchPublicImage(url('/img/evil.svg'))).rejects.toMatchObject({ code: 'UNSAFE_SVG' })
+  })
+  it('上傳到臘腸狗前最後再檢查一次（舊的上傳區檔案也擋）', async () => {
+    const session = getDcsnSession(siteCredentials(repo.rows[0]!), KEY)
+    const e = await uploadToDcsn(session, { filename: 'a.svg', contentType: 'image/svg+xml', data: svg('<foreignObject/>') }).catch(x => x)
+    expect(e).toBeInstanceOf(ToolError)
+    expect(e).toMatchObject({ code: 'UNSAFE_SVG' })
+    expect(e.message).toContain('foreignObject')
+    expect(fake.calls.filter(c => c.path === '/dcsn/media/upload')).toHaveLength(0)
   })
 })
 
