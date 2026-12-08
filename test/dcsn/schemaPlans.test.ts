@@ -278,6 +278,40 @@ describe('schema 計畫：執行', () => {
     expect(plans.rows[0]!.error).toContain(backupId)
   })
 
+  it('備份存好就把 backupId 寫回計畫：之後的步驟中斷，計畫頁仍看得到備份可以還原', async () => {
+    const planId = await approvedHome()
+    // 模擬 POST 之後程序中斷：寫回最終狀態（executed／failed）的那一步拋錯
+    const orig = plans.transition.bind(plans)
+    plans.transition = async (id, from, patch, notExpiredAt) => {
+      if (patch.status === 'executed' || patch.status === 'failed') throw new Error('mongo down')
+      return orig(id, from, patch, notExpiredAt)
+    }
+    fake.state.schemaCorruptNext = 1
+    expect((await call('execute_plan', { planId })).isError).toBe(true)
+    expect(backups.rows).toHaveLength(1)
+    expect(plans.rows[0]).toMatchObject({ status: 'executing', backupId: backups.rows[0]!.id })
+    const view = await getPlanView(deps, PM, planId)
+    expect(view.backupId).toBe(backups.rows[0]!.id)
+    expect(view.status).toBe('executing')
+  })
+
+  it('POST 送到後台的當下，計畫已帶 backupId（POST 途中當掉也救得回來）', async () => {
+    const planId = await approvedHome()
+    let backupIdAtPost: string | null | undefined
+    // 後台處理 schema POST 時會讀 schemaCorruptNext：借這個時間點看計畫的狀態
+    Object.defineProperty(fake.state, 'schemaCorruptNext', {
+      configurable: true,
+      get: () => { backupIdAtPost = plans.rows[0]!.backupId; return 0 },
+      set: () => {},
+    })
+    try {
+      expect(json(await call('execute_plan', { planId })).status).toBe('executed')
+    } finally {
+      Object.defineProperty(fake.state, 'schemaCorruptNext', { configurable: true, writable: true, value: 0 })
+    }
+    expect(backupIdAtPost).toBe(backups.rows[0]!.id)
+  })
+
   it('同一個計畫同時執行兩次 → 只會執行一次', async () => {
     const planId = await approvedHome()
     const [a, b] = await Promise.all([call('execute_plan', { planId }), call('execute_plan', { planId })])

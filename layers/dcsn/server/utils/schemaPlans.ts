@@ -391,6 +391,8 @@ async function executeSchema(deps: DcsnDeps, ctx: McpContext, plan: SchemaPlanDo
       siteId: plan.siteId, kind, contentId: id, schema: current, meta, reason: `plan:${plan.planId}`,
       actor: { sub: ctx.user.sub, name: ctx.user.name }, createdAt: nowOf(deps),
     })
+    // 備份一存好就寫回計畫：之後 POST、讀回驗證、自動還原途中如果程序中斷，計畫頁仍看得到備份、可以用它還原
+    await deps.plans.transition(plan.planId, ['executing'], { backupId: backup.id })
   } catch (e) {
     if (!(e instanceof PlanFailure)) await backToApproved()
     throw e
