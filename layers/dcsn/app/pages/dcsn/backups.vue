@@ -40,6 +40,7 @@
                 <div class="flex justify-end gap-2">
                   <UButton size="sm" variant="outline" color="neutral" label="查看" :disabled="!!busy" @click="view(s)" />
                   <template v-if="s.action !== 'create'">
+                    <span v-if="s.action === 'publish'" class="sc-soft">還原到發布前的上線版本</span>
                     <UButton size="sm" variant="outline" color="neutral" label="還原" :loading="busy === s.id + ':draft'" :disabled="!!busy" @click="restore(s, false)" />
                     <UButton size="sm" variant="outline" color="warning" label="還原並發布" :loading="busy === s.id + ':publish'" :disabled="!!busy" @click="restore(s, true)" />
                   </template>

@@ -125,6 +125,28 @@ describe('restoreSnapshot', () => {
     expect(sent).not.toContain('已發布的舊版')
   })
 
+  it('沒有草稿時 before 的 blocks 也要還原', async () => {
+    const id = await seed({ before: { article: article('x'), aside: [], blocks: [{ key: 'hero', fields: [] }], version: 5, draft: null } })
+    await restoreSnapshot(deps(), USER, id, { publish: false })
+    expect((posts('/dcsn/single/home')[0]!.body as { blocks: unknown }).blocks).toEqual([{ key: 'hero', fields: [] }])
+  })
+
+  it('publish 快照：還原成發布前上線的版本，不用當時的草稿', async () => {
+    const id = await seed({ action: 'publish', before: { article: article('發布前上線版'), aside: [], blocks: [], version: 5, draft: { article: article('被發布的草稿'), aside: [] } } })
+    await restoreSnapshot(deps(), USER, id, { publish: false })
+    const sent = JSON.stringify((posts('/dcsn/single/home')[0]!.body as { article: unknown }).article)
+    expect(sent).toContain('發布前上線版')
+    expect(sent).not.toContain('被發布的草稿')
+  })
+
+  it('publish:true 時草稿寫入後被別人換掉 → 409、不呼叫 review、不標已還原', async () => {
+    const id = await seed()
+    fake.state.afterSave = (i: { draft?: unknown, version: number }) => { i.draft = { article: article('別人剛存的'), aside: [] }; i.version += 1 }
+    await expect(restoreSnapshot(deps(), USER, id, { publish: true })).rejects.toMatchObject({ statusCode: 409 })
+    expect(posts('/dcsn/review')).toHaveLength(0)
+    expect(snapshots.rows.find(s => s.id === id)!.restoredAt).toBeNull()
+  })
+
   it('還原後清掉 PM 的草稿標記（之後 AI 寫入會視為別人的草稿）', async () => {
     const id = await seed()
     await marks.upsert({ siteId, kind: 'single', id: 'home', lang: 'zh-TW' }, { version: 1, hash: 'h', sub: 'u1' })

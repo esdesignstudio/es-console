@@ -372,6 +372,18 @@ export async function getSnapshot(deps: DcsnDeps, id: string): Promise<SnapshotL
   return { ...listItemOf(summary, await siteNames(deps)), before }
 }
 
+/**
+ * 還原要寫回的內容。publish 快照：回到發布前上線的版本（before 頂層已發布的內容，不用當時的草稿）；
+ * write 快照：有草稿用草稿，沒有用 before 頂層。blocks 草稿沒帶就退回 before.blocks。分類一律轉完整區塊。
+ */
+function restoreContentOf(before: Record<string, unknown>, action: SnapshotAction, collection: string): ContentBody {
+  const src = action !== 'publish' && isObj(before.draft) ? before.draft : before
+  const blocks = src.blocks ?? before.blocks
+  return { article: src.article ?? before.article, aside: toFullCategoryBlocks(src.aside ?? before.aside, collection), ...(blocks !== undefined ? { blocks } : {}) }
+}
+
+const restoreRaw = (before: Record<string, unknown>, action: SnapshotAction) => rawContentOf(action !== 'publish' ? before : { ...before, draft: null })
+
 const rawContentOf = (get: Record<string, unknown>) => {
   const d = isObj(get.draft) ? get.draft : get
   return { article: d.article ?? null, aside: d.aside ?? null, blocks: d.blocks ?? null }
@@ -427,9 +439,9 @@ export async function restoreSnapshot(
       const key = dcsnKeyOf(t)
       const first = await dcsnGetFull(t)
       if (opts.confirmChanged !== true && (snap.afterVersion === null || dcsnVersionOf(first) !== snap.afterVersion)) {
-        return { status: 'needs_confirm' as const, diff: { current: rawContentOf(first), snapshot: rawContentOf(before) } }
+        return { status: 'needs_confirm' as const, diff: { current: rawContentOf(first), snapshot: restoreRaw(before, snap.action) } }
       }
-      const content = dcsnDraftContentOf(before, t.id)
+      const content = restoreContentOf(before, snap.action, t.id)
       let currentId = await snapshotBefore(deps.snapshots, { key, action: 'write', before: first, actor: user })
       changes.currentSnapshotId = [null, currentId]
       const posted = await dcsnPostWithRetry(t, dcsnItemPath(t), first, () => content, async (fresh) => {
@@ -441,6 +453,8 @@ export async function restoreSnapshot(
       let latest = await dcsnGetFull(t)
       if (opts.publish) {
         if (!isObj(latest.draft)) throw httpError(409, 'conflict', '還原後找不到草稿（可能有人剛發布或刪除），沒有發布。請重新整理後再確認。')
+        // 寫入到讀回之間若有人在後台存了別的草稿，不能把沒看過的內容發布出去
+        if (!dcsnSameContent(latest.draft, content, t.id)) throw httpError(409, 'conflict', '草稿已還原，但後台的草稿剛剛被別人改過，沒有發布。請重新整理後確認內容再發布。')
         const draftHash = stableHash(latest.draft)
         const review = await dcsnPostWithRetry(t, dcsnReviewPath(t), latest, g => dcsnDraftContentOf(g, t.id), async fresh => !isObj(fresh.draft) || stableHash(fresh.draft) !== draftHash)
         if (!review.res) throw httpError(409, 'conflict', '發布過程中草稿被換成別的內容（可能有人剛存過），為了不發布沒看過的內容，沒有發布。草稿已還原，請重新確認後再發布。')
