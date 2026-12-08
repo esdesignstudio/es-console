@@ -154,13 +154,13 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 - 寫入預設只存草稿；寫入前先存內容快照，可在 console 還原。發布要 PM 明確同意。
 - 改 schema 只能提計畫，由 PM 在 console 核准（計畫 30 分鐘內有效），執行前自動備份，備份可還原。schema 只增不減。
 - 上傳區：PM 在 console 把檔案丟進去拿到 6 碼代碼，AI 用 `upload_dropped_media` 上傳到站台媒體庫。單檔上限 20MB、一次最多 10 檔，7 天後刪除。
-- SVG 安全檢查（`layers/dcsn/server/utils/svgSafety.ts`）：含 `<script>`、`on*=` 事件屬性、`javascript:` 網址（含實體編碼、夾空白的變形）、`<foreignObject>` 或 DTD 自訂實體的 SVG 一律拒絕（上傳區、從網址抓、送進媒體庫前各檢查一次），避免在客戶的媒體網域留下 stored XSS。寧可誤擋，被擋時請轉成 PNG。
+- SVG 安全檢查（`layers/dcsn/server/utils/svgSafety.ts`，白名單解析）：用 saxes 嚴格解析整個檔案，不合格就整檔拒收（不改寫）。只接受 SVG 命名空間裡允許清單內的元素（圖形、結構、漸層、濾鏡、文字、clipPath／mask／pattern／symbol／use 等）與允許清單內的屬性；`href`／`xlink:href` 只能是同檔 `#id`（`<image>` 另外可以內嵌 base64 的 PNG／JPEG／GIF／WebP）；CSS 的 `url()` 只能指向 `#id`。拒收 script、foreignObject、動畫元素、`<a>`、on* 事件屬性、DOCTYPE／ENTITY、xml-stylesheet 等指令、XHTML／MathML／未知命名空間的元素、非 UTF-8。Inkscape（sodipodi、inkscape）與 metadata（rdf、cc、dc）命名空間的元素放行（瀏覽器不處理），其他命名空間的屬性忽略。上傳區、從網址抓、送進媒體庫前各檢查一次。被擋時錯誤訊息會說是哪個元素或屬性，請轉成 PNG。
 - OAuth：access token 1 小時；refresh token 30 天，每次使用都換發新的；授權碼 10 分鐘且只能用一次；只接受 PKCE S256。每條連線（grant）另有**絕對壽命 90 天**（`GRANT_MAX_AGE_MS`，`layers/dcsn/server/utils/oauth/token.ts`），從授權起算，refresh 換發不延長，到期後 claude.ai 會被要求重新連線（要在公司網路內重新按允許）。PM 可在「我的連線」頁撤銷，撤銷後下一次呼叫回 401。
-- redirect_uri 白名單（`REDIRECT_HOST_ALLOWLIST`，`layers/dcsn/server/utils/oauth/clients.ts`）：動態註冊與授權時都檢查，只接受
-  - `https://claude.ai/...`、`https://claude.com/...`：只收 https、預設埠、主機名完全相同，**不含子網域**（claude.ai 連接器的回呼是 `https://claude.ai/api/mcp/auth_callback`）；
-  - `localhost`、`127.0.0.1`、`[::1]` 的 http 或 https、任意埠（Claude Code 等本機用戶端）。
+- redirect_uri 白名單（`REDIRECT_URI_ALLOWLIST`，`layers/dcsn/server/utils/oauth/clients.ts`）：動態註冊與授權時都檢查，只接受
+  - `https://claude.ai/api/mcp/auth_callback`、`https://claude.com/api/mcp/auth_callback`：**完整網址逐字相同**（claude.ai 連接器的回呼；不收其他路徑、子網域、query、結尾斜線、大小寫變形）；
+  - `localhost`、`127.0.0.1`、`[::1]` 的 http 或 https、任意埠與路徑（Claude Code 等本機用戶端）。
   - 其他一律拒絕（註冊回 `invalid_redirect_uri`；白名單收緊前註冊的用戶端在授權頁直接顯示錯誤，不轉址）。
-  - **要加主機**：把主機名加進 `REDIRECT_HOST_ALLOWLIST.remote`（只收 https、預設埠、完全相同的主機名），在 `test/dcsn/oauth.test.ts` 的白名單測試補上允許與繞過案例，再請 Les 同意後部署。不要改成「任何 https」或用 `endsWith` 比對子網域：攻擊者能註冊任意回呼網址，再騙 PM 按一次「允許」就能拿到 token。
+  - **要加網址**：把完整網址加進 `REDIRECT_URI_ALLOWLIST.remote`，在 `test/dcsn/oauth.test.ts` 的白名單測試補上允許與繞過案例，再請 Les 同意後部署。不要改成「任何 https」或只比主機：攻擊者能註冊任意回呼網址，自己帶 PKCE 發起流程，只要回呼網域上有一個會保留 query 的轉址，再騙 PM 按一次「允許」就能拿到 token。
 - 排程：每天 04:15（容器 `TZ=Asia/Taipei`）執行 `cleanup:dcsn`，清掉超過保留天數的快照、備份與過期上傳檔。
 
 ### 環境變數與主機設定

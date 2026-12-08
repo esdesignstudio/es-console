@@ -20,7 +20,7 @@
 
 - [ ] 4. 用 `dcsncms.e-s.tw` 建站台，驗證管理員角色的判斷（`/dcsn/get_login_user` 回傳的角色字串），把確認到的角色字串補回 `DCSN_ADMIN_ROLES`（`layers/dcsn/server/utils/sites.ts`）。
 - [ ] 5. 在公司網路用 claude.ai 加連接器 `https://console.e-s.tw/mcp`，完成授權。
-  - redirect_uri 白名單：claude.ai 的動態註冊與授權都要通過（白名單只收 `https://claude.ai`、`https://claude.com` 與本機回環位址）。如果註冊回 `invalid_redirect_uri`，到 console 的 log 或 Mongo `dcsn_oauth_clients` 看 claude.ai 實際送的回呼網址，回報給工程師調整 `REDIRECT_HOST_ALLOWLIST`，不要自行放寬。
+  - redirect_uri 白名單：claude.ai 的動態註冊與授權都要通過。白名單只收完整網址 `https://claude.ai/api/mcp/auth_callback`、`https://claude.com/api/mcp/auth_callback`（逐字相同，不能有 query 或結尾斜線）與本機回環位址。如果註冊回 `invalid_redirect_uri`，到 Mongo `dcsn_oauth_clients` 或 console log 看 claude.ai 實際送的回呼網址，回報給工程師調整 `REDIRECT_URI_ALLOWLIST`，不要自行放寬。桌面版 Claude 也照樣連一次，確認走的是同一個回呼。
   - 用 curl 從白名單外註冊 `{"redirect_uris":["https://attacker.example/cb"]}` 應回 400 `invalid_redirect_uri`。
   - 「我的連線」頁的到期日是授權當下加 90 天。
 - [ ] 6. 在家（白名單外）呼叫 `list_sites`、`read_content`、`write_single_draft`，確認可以用；打開 `/dcsn/sites` 應該被擋（403）。
@@ -52,11 +52,14 @@
 
 - [ ] 23. 上傳區上傳一張圖 → 用 `upload_dropped_media` 上到 SIT 的媒體庫。
 - [ ] 24. `create_category_node` 不給 `order` 時後台的行為（目前送 1）。
-- [ ] 25. SVG 含 script 被擋（Les 決定：擋含 script 的 SVG，其他照常）：上傳區丟一個含 `<script>` 或 `onload=` 的 SVG，console 顯示中文原因、沒有拿到代碼；用 `upload_media_from_url` 抓同樣的 SVG，AI 拿到中文錯誤、媒體庫沒有新增檔案。一般 logo SVG 照常上傳成功。
+- [ ] 25. SVG 白名單（Les 決定：白名單解析，不合格整檔拒收）：
+  - 找 5～10 個客戶真實的 SVG（Figma 匯出、Illustrator「匯出為」與「另存新檔」、Inkscape 存檔、網路上下載的 icon、客戶給的 logo），逐一丟上傳區：應該都能拿到代碼並用 `upload_dropped_media` 上傳成功。被擋的記下錯誤訊息（哪個元素／屬性），回報工程師判斷要不要加進允許清單，不要自行放寬。
+  - 上傳區丟含 `<script>`、`onload=`、`<foreignObject>`、`<animate>`、外部 `href`、`<?xml-stylesheet?>` 的 SVG：console 顯示中文原因（指出元素或屬性）、沒有拿到代碼。
+  - 用 `upload_media_from_url` 抓同樣的壞 SVG：AI 拿到中文錯誤、媒體庫沒有新增檔案。
 
 ## F. schema
 
-- [ ] 26. 對一個測試用的 single 走 schema 計畫：加欄位 → 核准 → 執行 → 到後台看得到新欄位 → 從備份還原。
+- [ ] 26. 對一個測試用的 single 走 schema 計畫：加欄位 → 核准 → 執行 → 到後台看得到新欄位 → 從備份還原。 執行中重新整理計畫頁應該顯示「執行中」，不顯示還原按鈕；停在執行中超過 5 分鐘才顯示「可能中斷」與還原。
 - [ ] 27. 巢狀 flexible 實例是否都有 `id`（沒有 `id` 時同 key 實例換順序會被誤擋）。
 - [ ] 28. collection-array 新欄位要不要 `column`。
 - [ ] 29. collection 第一筆 `post_meta.name` 是否就是側欄名稱。

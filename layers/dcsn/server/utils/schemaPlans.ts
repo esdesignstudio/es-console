@@ -40,6 +40,8 @@ export interface SchemaPlanDoc {
   proposer: { sub: string, name: string }
   status: SchemaPlanStatus
   approvedAt: Date | null
+  /** 開始執行（approved → executing）的時間；計畫頁用它判斷是不是可能中斷了。舊資料沒有時為 null。 */
+  executingAt?: Date | null
   executedAt: Date | null
   backupId: string | null
   error: string | null
@@ -48,7 +50,10 @@ export interface SchemaPlanDoc {
 }
 
 export type SchemaPlanInsert = Omit<SchemaPlanDoc, 'id'>
-export type SchemaPlanPatch = Partial<Pick<SchemaPlanDoc, 'status' | 'approvedAt' | 'executedAt' | 'backupId' | 'error' | 'meta'>>
+export type SchemaPlanPatch = Partial<Pick<SchemaPlanDoc, 'status' | 'approvedAt' | 'executingAt' | 'executedAt' | 'backupId' | 'error' | 'meta'>>
+
+/** 計畫停在「執行中」超過這段時間，計畫頁才標示「可能中斷」並顯示用備份還原（正常執行只要幾秒到一兩分鐘）。 */
+export const PLAN_STALL_MS = 5 * 60_000
 
 /** 計畫儲存層：正式用 mongoose（deps.ts），測試用記憶體（test/dcsn/memRepo.ts）。 */
 export interface SchemaPlanRepo {
@@ -222,7 +227,7 @@ function newPlanBase(deps: DcsnDeps, ctx: McpContext) {
   const createdAt = nowOf(deps)
   return {
     proposer: { sub: ctx.user.sub, name: ctx.user.name }, status: 'proposed' as const,
-    approvedAt: null, executedAt: null, backupId: null, error: null,
+    approvedAt: null, executingAt: null, executedAt: null, backupId: null, error: null,
     createdAt, expiresAt: new Date(createdAt.getTime() + SCHEMA_PLAN_TTL_MS),
   }
 }
@@ -468,7 +473,7 @@ export async function executePlan(deps: DcsnDeps, ctx: McpContext, planId: strin
   return auditedTool(deps, ctx, 'dcsn.schema.execute', auditTarget(siteDoc.key, plan.kind, plan.contentId), () =>
     // 同一站的執行、還原、collection 新增依序進行；approved → executing 用條件式更新，同一個計畫最多執行一次
     withSiteLock(plan.siteId, async () => {
-      const claimed = await deps.plans.transition(plan.planId, ['approved'], { status: 'executing' }, nowOf(deps))
+      const claimed = await deps.plans.transition(plan.planId, ['approved'], { status: 'executing', executingAt: nowOf(deps) }, nowOf(deps))
       if (!claimed) {
         assertExecutable(await deps.plans.findByPlanId(plan.planId) ?? plan, nowOf(deps), approveUrl)
         throw new ToolError('這個計畫目前不能執行，請用 get_plan 查看狀態。')
@@ -508,6 +513,8 @@ function toPlanView(plan: SchemaPlanDoc, site: SiteDoc | null, user: Pick<Consol
     createdAt: plan.createdAt.toISOString(), expiresAt: plan.expiresAt.toISOString(),
     approvedAt: plan.approvedAt?.toISOString() ?? null, executedAt: plan.executedAt?.toISOString() ?? null,
     backupId: plan.backupId, error: plan.error,
+    // 執行超過 PLAN_STALL_MS 還停在 executing：可能中斷（舊資料沒有 executingAt 也算）
+    possiblyInterrupted: plan.status === 'executing' && (!plan.executingAt || now.getTime() - plan.executingAt.getTime() >= PLAN_STALL_MS),
   }
 }
 

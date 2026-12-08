@@ -105,6 +105,8 @@ export interface SchemaPlanView {
   executedAt: string | null
   backupId: string | null
   error: string | null
+  /** 停在「執行中」超過 5 分鐘（PLAN_STALL_MS）：執行可能中斷，計畫頁顯示說明與用備份還原。 */
+  possiblyInterrupted: boolean
 }
 
 /** schema 備份清單的一列（不含 schema 本體）。 */

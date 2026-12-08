@@ -184,7 +184,7 @@ const planOf = (r: any): SchemaPlanDoc => ({
   id: String(r._id), planId: r.planId, siteId: r.siteId, kind: r.kind, contentId: r.contentId,
   changes: r.changes ?? null, taxonomy: r.taxonomy ?? null, beforeHash: r.beforeHash, after: r.after, meta: r.meta ?? null,
   summary: r.summary, affected: r.affected, proposer: { sub: r.proposer?.sub ?? '', name: r.proposer?.name ?? '' },
-  status: r.status, approvedAt: r.approvedAt ?? null, executedAt: r.executedAt ?? null, backupId: r.backupId ?? null,
+  status: r.status, approvedAt: r.approvedAt ?? null, executingAt: r.executingAt ?? null, executedAt: r.executedAt ?? null, backupId: r.backupId ?? null,
   error: r.error ?? null, createdAt: r.createdAt, expiresAt: r.expiresAt,
 })
 

@@ -20,6 +20,7 @@ const schema = new mongoose.Schema({
   proposer: { sub: { type: String, required: true }, name: { type: String, default: '' } },
   status: { type: String, required: true, enum: ['proposed', 'approved', 'rejected', 'executing', 'executed', 'failed'] },
   approvedAt: { type: Date, default: null },
+  executingAt: { type: Date, default: null },
   executedAt: { type: Date, default: null },
   backupId: { type: String, default: null },
   error: { type: String, default: null },

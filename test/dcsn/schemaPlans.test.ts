@@ -8,7 +8,7 @@ import { buildMcpServer } from '../../layers/dcsn/server/utils/mcp/server'
 import { encryptSecret, stableHash } from '../../layers/dcsn/server/utils/secret'
 import { dropDcsnSession } from '../../layers/dcsn/server/utils/session'
 import type { DcsnDeps } from '../../layers/dcsn/server/utils/deps'
-import { approvePlan, getPlanView, listSchemaBackups, rejectPlan, restoreBackup } from '../../layers/dcsn/server/utils/schemaPlans'
+import { approvePlan, getPlanView, listSchemaBackups, PLAN_STALL_MS, rejectPlan, restoreBackup } from '../../layers/dcsn/server/utils/schemaPlans'
 import { startFakeDcsn, type FakeDcsn } from './fakeDcsn'
 import { memDraftMarkRepo, memSchemaBackupRepo, memSchemaPlanRepo, memSiteRepo, memSnapshotRepo } from './memRepo'
 
@@ -293,6 +293,21 @@ describe('schema 計畫：執行', () => {
     const view = await getPlanView(deps, PM, planId)
     expect(view.backupId).toBe(backups.rows[0]!.id)
     expect(view.status).toBe('executing')
+    // 剛開始執行：還算「執行中」，不顯示可能中斷與還原；超過 PLAN_STALL_MS 才標示可能中斷
+    expect(plans.rows[0]!.executingAt).toBeInstanceOf(Date)
+    expect(view.possiblyInterrupted).toBe(false)
+    offsetMs = PLAN_STALL_MS - 1000
+    expect((await getPlanView(deps, PM, planId)).possiblyInterrupted).toBe(false)
+    offsetMs = PLAN_STALL_MS + 1000
+    expect((await getPlanView(deps, PM, planId)).possiblyInterrupted).toBe(true)
+  })
+
+  it('PLAN_STALL_MS 是 5 分鐘；不是 executing 的計畫永遠不標示可能中斷', async () => {
+    expect(PLAN_STALL_MS).toBe(5 * 60_000)
+    const planId = await approvedHome()
+    expect(json(await call('execute_plan', { planId })).status).toBe('executed')
+    offsetMs = 60 * 60_000
+    expect((await getPlanView(deps, PM, planId)).possiblyInterrupted).toBe(false)
   })
 
   it('POST 送到後台的當下，計畫已帶 backupId（POST 途中當掉也救得回來）', async () => {

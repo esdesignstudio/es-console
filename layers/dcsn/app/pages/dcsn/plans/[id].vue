@@ -92,13 +92,14 @@
           <p v-if="plan.status === 'proposed'" class="sc-soft">核准後，回到 AI 對話告訴它「已核准」，AI 才會執行。執行前 console 會先備份目前的 schema。</p>
           <p v-if="plan.blockedReason && plan.status === 'proposed'" class="sc-soft">{{ plan.blockedReason }}</p>
           <p v-if="plan.error">{{ plan.error }}</p>
-          <p v-if="plan.status === 'executing' && plan.backupId" class="sc-soft">這個計畫停在「執行中」：如果 AI 那邊已經沒有回應，執行可能中斷了，schema 可能處於改到一半的狀態。請到後台確認，必要時用下面的備份還原。</p>
+          <p v-if="plan.status === 'executing' && !plan.possiblyInterrupted" class="sc-soft">執行中，通常幾秒到一兩分鐘就會完成，完成後重新整理這一頁看結果。</p>
+          <p v-if="plan.possiblyInterrupted" class="sc-soft">這個計畫停在「執行中」超過 5 分鐘，執行可能中斷了，schema 可能處於改到一半的狀態。請到後台確認，必要時用下面的備份還原。</p>
           <p v-if="plan.backupId" class="sc-soft">執行前的備份：<span class="sc-code">{{ plan.backupId }}</span></p>
           <div class="flex flex-wrap gap-2">
             <UButton label="核准" :loading="busy === 'approve'" :disabled="!plan.canApprove || !!busy" @click="decide(true)" />
             <UButton label="拒絕" variant="outline" color="neutral" :loading="busy === 'reject'" :disabled="!plan.canReject || !!busy" @click="decide(false)" />
             <UButton
-              v-if="plan.backupId && plan.status !== 'proposed'" label="用備份還原" variant="outline" color="warning"
+              v-if="plan.backupId && plan.status !== 'proposed' && (plan.status !== 'executing' || plan.possiblyInterrupted)" label="用備份還原" variant="outline" color="warning"
               :loading="busy === 'restore'" :disabled="!!busy" @click="restore"
             />
           </div>
