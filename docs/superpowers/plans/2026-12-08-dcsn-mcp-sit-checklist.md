@@ -14,14 +14,19 @@
   - `/mcp`、`/.well-known/oauth-authorization-server`、`/.well-known/oauth-protected-resource`、`/oauth/token`、`/oauth/register` 可以到達（`/mcp` 沒帶 token 回 401，不是 403）。
   - `/oauth/authorize`、`/dcsn/sites`、`/api/dcsn/sites`、`/api/dcsn/drops` 回 403。
   - 限流：連打 `/oauth/register` 超過每分鐘 5 次後回 429。
+  - body 上限：`/api/dcsn/drops` 一次上傳接近 200MB（例如 10 個約 19MB 的檔）不會被 nginx 回 413（`client_max_body_size 201m`）；`/mcp` 送一個約 5MB 的 JSON（例如長文件的 `write_single_draft`）不會 413，超過 10MB 才回 413（`client_max_body_size 10m`）。
 
 ## B. 站台與連線
 
 - [ ] 4. 用 `dcsncms.e-s.tw` 建站台，驗證管理員角色的判斷（`/dcsn/get_login_user` 回傳的角色字串），把確認到的角色字串補回 `DCSN_ADMIN_ROLES`（`layers/dcsn/server/utils/sites.ts`）。
 - [ ] 5. 在公司網路用 claude.ai 加連接器 `https://console.e-s.tw/mcp`，完成授權。
+  - redirect_uri 白名單：claude.ai 的動態註冊與授權都要通過（白名單只收 `https://claude.ai`、`https://claude.com` 與本機回環位址）。如果註冊回 `invalid_redirect_uri`，到 console 的 log 或 Mongo `dcsn_oauth_clients` 看 claude.ai 實際送的回呼網址，回報給工程師調整 `REDIRECT_HOST_ALLOWLIST`，不要自行放寬。
+  - 用 curl 從白名單外註冊 `{"redirect_uris":["https://attacker.example/cb"]}` 應回 400 `invalid_redirect_uri`。
+  - 「我的連線」頁的到期日是授權當下加 90 天。
 - [ ] 6. 在家（白名單外）呼叫 `list_sites`、`read_content`、`write_single_draft`，確認可以用；打開 `/dcsn/sites` 應該被擋（403）。
 - [ ] 7. 有人用專用帳號登入 SIT 後台時，工具只重登一次，不會鎖帳號。
 - [ ] 8. 撤銷連線後，Claude 下一次呼叫拿到 401。
+- [ ] 8a. admin「所有連線」頁（實作待定，見 final-fix-report）：用另一個帳號建立連線，admin 在「所有連線」撤銷那一條後，claude.ai 端下一次呼叫被要求重新連線（401 後 refresh 也失敗）；操作紀錄有 `dcsn.oauth.admin_revoke`，不含 token。非 admin 開這個頁面與 API 回 403。
 
 ## C. 唯讀工具的真實回應形狀
 
@@ -47,7 +52,7 @@
 
 - [ ] 23. 上傳區上傳一張圖 → 用 `upload_dropped_media` 上到 SIT 的媒體庫。
 - [ ] 24. `create_category_node` 不給 `order` 時後台的行為（目前送 1）。
-- [ ] 25. SVG 是否要擋含 script（待 Les 決定）。
+- [ ] 25. SVG 含 script 被擋（Les 決定：擋含 script 的 SVG，其他照常）：上傳區丟一個含 `<script>` 或 `onload=` 的 SVG，console 顯示中文原因、沒有拿到代碼；用 `upload_media_from_url` 抓同樣的 SVG，AI 拿到中文錯誤、媒體庫沒有新增檔案。一般 logo SVG 照常上傳成功。
 
 ## F. schema
 
