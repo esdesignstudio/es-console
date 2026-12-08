@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { McpContext } from './context'
 import { SERVER_INSTRUCTIONS, SPLIT_PROMPT, UPLOAD_PROMPT } from './instructions'
+import { registerMediaTools } from './tools/media'
 import { registerReadTools } from './tools/read'
 import { registerWriteTools } from './tools/write'
 
@@ -12,6 +13,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
   const server = new McpServer({ name: 'es-console-dcsn', version: '1.0.0' }, { instructions: SERVER_INSTRUCTIONS })
   registerReadTools(server, ctx)
   registerWriteTools(server, ctx)
+  registerMediaTools(server, ctx)
 
   server.registerPrompt('upload-content', {
     title: '上稿',

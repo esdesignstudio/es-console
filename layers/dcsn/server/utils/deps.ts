@@ -10,17 +10,20 @@ import OauthClient from '../models/OauthClient'
 import OauthRequest from '../models/OauthRequest'
 import OauthCode from '../models/OauthCode'
 import OauthToken from '../models/OauthToken'
+import MediaDrop from '../models/MediaDrop'
 import DraftMark from '../models/DraftMark'
 import ContentSnapshot from '../models/ContentSnapshot'
 import type { DraftMarkDoc, DraftMarkRepo, SnapshotDoc, SnapshotRepo } from './content'
 import type { AuthzAudit } from './oauth/authorize'
 import type { ClientDoc } from './oauth/clients'
 import type { CodeDoc, OauthRepo, RequestDoc, TokenDoc } from './oauth/token'
+import type { CleanupStore } from './cleanup'
+import { fsDropFiles, type DropDoc, type DropFiles, type DropRepo } from './media'
 import { dcsnSecretKey } from './secret'
 import { verifyLoginWith, type SiteDoc, type SiteInsert, type SiteRepo, type SitesDeps } from './sites'
 
 /** 站台依賴，加上內容寫入用的草稿標記與快照儲存層；之後的計畫等 service 依賴加在這裡。 */
-export type DcsnDeps = SitesDeps & { marks: DraftMarkRepo, snapshots: SnapshotRepo }
+export type DcsnDeps = SitesDeps & { marks: DraftMarkRepo, snapshots: SnapshotRepo, drops: DropRepo, files: DropFiles }
 
 function toDoc(r: any): SiteDoc {
   return {
@@ -118,12 +121,80 @@ export function mongoSnapshotRepo(): SnapshotRepo {
   }
 }
 
+const dropOf = (r: any): DropDoc => ({
+  id: String(r._id), code: r.code, ownerSub: r.ownerSub, ownerName: r.ownerName ?? '', filename: r.filename, contentType: r.contentType,
+  size: r.size, path: r.path, expiresAt: r.expiresAt, createdAt: r.createdAt,
+})
+
+export function mongoDropRepo(): DropRepo {
+  return {
+    async insert(doc) {
+      await connectDb()
+      try {
+        return dropOf((await MediaDrop.create(doc)).toObject())
+      } catch (e) {
+        if ((e as { code?: number })?.code === 11000) return null // 代碼撞號，呼叫端重新產生
+        throw e
+      }
+    },
+    async findByCode(code, now) {
+      await connectDb()
+      const r = await MediaDrop.findOne({ code, expiresAt: { $gt: now } }).lean()
+      return r ? dropOf(r) : null
+    },
+    async listByOwner(sub, now) {
+      await connectDb()
+      return (await MediaDrop.find({ ownerSub: sub, expiresAt: { $gt: now } }).sort({ createdAt: -1 }).lean()).map(dropOf)
+    },
+    async listExpired(now) {
+      await connectDb()
+      return (await MediaDrop.find({ expiresAt: { $lte: now } }).lean()).map(dropOf)
+    },
+    async remove(id) {
+      if (!mongoose.isValidObjectId(id)) return
+      await connectDb()
+      await MediaDrop.deleteOne({ _id: id })
+    },
+  }
+}
+
+/** 每日清理要刪的 OAuth 資料與過期快照。 */
+export function mongoCleanupStore(): CleanupStore {
+  return {
+    async deleteExpiredOauthRequests(now) {
+      await connectDb()
+      return (await OauthRequest.deleteMany({ expiresAt: { $lt: now } })).deletedCount ?? 0
+    },
+    async deleteExpiredOauthCodes(now) {
+      await connectDb()
+      return (await OauthCode.deleteMany({ expiresAt: { $lt: now } })).deletedCount ?? 0
+    },
+    async deleteStaleTokens(c) {
+      await connectDb()
+      const r = await OauthToken.deleteMany({
+        $or: [
+          { kind: 'access', expiresAt: { $lt: c.accessExpiredBefore } },
+          { kind: 'refresh', expiresAt: { $lt: c.refreshExpiredBefore } },
+          { kind: 'refresh', revokedAt: { $lt: c.refreshRevokedBefore } },
+        ],
+      })
+      return r.deletedCount ?? 0
+    },
+    async deleteSnapshotsBefore(cutoff) {
+      await connectDb()
+      return (await ContentSnapshot.deleteMany({ createdAt: { $lt: cutoff } })).deletedCount ?? 0
+    },
+  }
+}
+
 export function dcsnDepsOf(event: H3Event, user: ConsoleUser): DcsnDeps {
   const key = dcsnSecretKey()
   return {
     repo: mongoSiteRepo(),
     marks: mongoDraftMarkRepo(),
     snapshots: mongoSnapshotRepo(),
+    drops: mongoDropRepo(),
+    files: fsDropFiles(),
     audit: recordAudit,
     ensureAuditStore,
     actor: { sub: user.sub, name: user.name },

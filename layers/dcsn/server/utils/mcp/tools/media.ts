@@ -1,0 +1,118 @@
+// 媒體與分類節點工具：upload_media_from_url、upload_dropped_media、create_category_node。
+// 任何由 AI 帶進來的路徑片段（categoryId、collection）都要 encodeURIComponent；語系只走 query，且必須在站台語系清單裡。
+// 操作紀錄只放 id、檔名、大小、類型，不放檔案內容，也不放來源網址（網址可能帶 token）。
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import type { AuditInput } from '../../../../../../server/utils/audit'
+import { DcsnHttpError } from '../../http'
+import { fetchPublicImage, MediaFetchError, readOwnDrop, uploadToDcsn, type MediaObject } from '../../media'
+import { assertDcsnAuditReady } from '../../sites'
+import { ToolError, cmsCall, runTool, type McpContext } from '../context'
+import { assertLang } from './read'
+
+const enc = encodeURIComponent
+const SITE = z.string().min(1).describe('站台代號（key），由 list_sites 取得')
+const ALT = z.string().max(300).optional().describe('替代文字（alt），給圖片的說明；會放在回傳的 media 物件裡')
+
+const errorCodeOf = (e: unknown): string => {
+  if (e instanceof MediaFetchError) return e.code
+  if (e instanceof DcsnHttpError) return e.code
+  return e instanceof ToolError ? 'tool_error' : 'unknown'
+}
+
+/** 寫入前先確認操作紀錄可寫；成功或失敗都記一筆。 */
+async function audited(
+  ctx: McpContext,
+  action: Extract<AuditInput['action'], 'dcsn.media.upload' | 'dcsn.category.create'>,
+  target: string,
+  run: () => Promise<{ result: unknown, changes?: AuditInput['changes'] }>,
+): Promise<unknown> {
+  try {
+    await assertDcsnAuditReady(ctx.deps)
+  } catch {
+    throw new ToolError('操作紀錄暫時無法寫入，為了安全先不執行這個操作，請稍後再試。')
+  }
+  const common = { actor: ctx.user, module: 'dcsn', ip: ctx.ip, action, target }
+  let out: Awaited<ReturnType<typeof run>>
+  try {
+    out = await run()
+  } catch (e) {
+    await ctx.deps.audit({ ...common, result: 'error', errorCode: errorCodeOf(e) })
+    throw e
+  }
+  await ctx.deps.audit({ ...common, result: 'ok', ...(out.changes ? { changes: out.changes } : {}) })
+  return out.result
+}
+
+const mediaChanges = (m: MediaObject, file: { filename: string, contentType: string, size: number }): AuditInput['changes'] => ({
+  mediaId: [null, m._id], filename: [null, file.filename], contentType: [null, file.contentType], size: [null, file.size],
+})
+
+export function registerMediaTools(server: McpServer, ctx: McpContext): void {
+  server.registerTool('upload_media_from_url', {
+    title: '從網址上傳媒體',
+    description: '把一個公開網址上的圖片或 PDF（JPG、PNG、WebP、GIF、SVG、PDF，20MB 以內）下載後上傳到站台的媒體庫。只能抓公開網路上的網址，內網、本機位址會被擋。回傳完整的 media 物件（_id、name、path、alt 等），可以直接放進內容的 media 欄位 value 陣列。這會在媒體庫新增一個檔案。',
+    inputSchema: { site: SITE, url: z.string().min(1).max(2000).describe('公開的圖片或 PDF 網址（http 或 https）'), alt: ALT },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, ({ site, url, alt }) => runTool(async () => {
+    const { site: s, session } = await ctx.sites.resolve(site)
+    // 目標路徑在抓到檔案前不知道檔名，先用站台代號；結果的檔名放 changes
+    return audited(ctx, 'dcsn.media.upload', `${s.key}/media`, async () => {
+      const file = await fetchPublicImage(url)
+      const media = await uploadToDcsn(session, file)
+      return {
+        result: alt ? { ...media, alt } : media,
+        changes: mediaChanges(media, { filename: file.filename, contentType: file.contentType, size: file.data.length }),
+      }
+    })
+  }))
+
+  server.registerTool('upload_dropped_media', {
+    title: '上傳「上傳區」的檔案',
+    description: 'PM 把檔案丟到 console 的「臘腸狗 › 上傳區」會拿到 6 碼代碼（例如 ABC234）。用這個代碼把檔案上傳到站台的媒體庫。只能用自己上傳的代碼，代碼 7 天後失效；找不到、過期或不是本人的代碼都只會回「找不到這個代碼」。回傳完整的 media 物件，可以直接放進內容的 media 欄位 value 陣列。這會在媒體庫新增一個檔案。',
+    inputSchema: { site: SITE, code: z.string().min(1).max(20).describe('上傳區的 6 碼代碼，不分大小寫'), alt: ALT },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, ({ site, code, alt }) => runTool(async () => {
+    const { site: s, session } = await ctx.sites.resolve(site)
+    return audited(ctx, 'dcsn.media.upload', `${s.key}/media`, async () => {
+      const { drop, data } = await readOwnDrop(ctx.deps, ctx.user.sub, code)
+      const media = await uploadToDcsn(session, { filename: drop.filename, contentType: drop.contentType, data })
+      return {
+        result: alt ? { ...media, alt } : media,
+        changes: { ...mediaChanges(media, { filename: drop.filename, contentType: drop.contentType, size: data.length }), dropCode: [null, drop.code] },
+      }
+    })
+  }))
+
+  server.registerTool('create_category_node', {
+    title: '新增分類節點',
+    description: '在某個分類維度（categoryId）底下、某個集合（collection）新增一個分類或標籤節點。先用 list_categories 看現有的節點，避免重複。lang 必須是 site_overview 列出的語系；slug 只能用英數字、底線與連字號，前台網址會用到，建了之後不要亂改。回傳新節點的 id，寫入集合內容的分類欄位時要用。這會直接在後台新增節點（不需要發布）。',
+    inputSchema: {
+      site: SITE,
+      categoryId: z.string().min(1).describe('分類維度 id，由 site_overview 或 list_categories 取得'),
+      collection: z.string().min(1).describe('分類綁定的集合 id'),
+      lang: z.string().min(1).describe('語系，必須是 site_overview 列出的值'),
+      name: z.string().min(1).max(100).describe('顯示名稱'),
+      slug: z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/, 'slug 只能用英數字、底線與連字號').describe('網址用的代稱（slug）'),
+      order: z.number().int().min(0).optional().describe('排序，數字小的在前；不給就用 1'),
+      parentId: z.string().min(1).optional().describe('父節點 id；不給就是最上層'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, ({ site, categoryId, collection, lang, name, slug, order, parentId }) => runTool(async () => {
+    const { site: s, session } = await ctx.sites.resolve(site)
+    await assertLang(session, lang)
+    return audited(ctx, 'dcsn.category.create', `${s.key}/${categoryId}/${collection}/${lang}`.slice(0, 200), async () => {
+      // schema-fields.md「第 2 步」：POST /dcsn/category/{categoryId}/{related}?lang=，body {name, slug, order, customFields, parentId?}，回 201 {data:{id}}
+      const res = await cmsCall(session, 'POST', `/dcsn/category/${enc(categoryId)}/${enc(collection)}`, {
+        query: { lang },
+        body: { json: { name, slug, order: order ?? 1, customFields: {}, ...(parentId ? { parentId } : {}) } },
+      })
+      const id = (res.json as { data?: { id?: unknown } } | null)?.data?.id
+      if (typeof id !== 'string' || !id) throw new ToolError('臘腸狗後台回傳的分類節點格式不認得，不確定有沒有建立成功，請用 list_categories 確認。')
+      return {
+        result: { id, name, slug, categoryId, collection, lang },
+        changes: { nodeId: [null, id], name: [null, name], slug: [null, slug] },
+      }
+    })
+  }))
+}

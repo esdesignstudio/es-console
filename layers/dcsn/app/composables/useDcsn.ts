@@ -1,4 +1,4 @@
-import type { ConnectionView, ConsentRequestView, SiteCreateInput, SitePatchInput, SiteView } from '../../shared/types'
+import type { ConnectionView, ConsentRequestView, DropView, SiteCreateInput, SitePatchInput, SiteView } from '../../shared/types'
 
 // 臘腸狗站台管理的 API 呼叫（打 console 自己的 /api/dcsn/*）。
 export function useDcsn() {
@@ -15,6 +15,12 @@ export function useDcsn() {
     consent: (req: string, approve: boolean) => api<{ redirectTo: string }>('/api/dcsn/oauth/consent', { method: 'POST', body: { req, approve } }),
     listConnections: () => api<ConnectionView[]>('/api/dcsn/connections'),
     revokeConnection: (grantId: string) => api<{ ok: true }>(`/api/dcsn/connections/${enc(grantId)}`, { method: 'DELETE' }),
+    listDrops: () => api<DropView[]>('/api/dcsn/drops'),
+    uploadDrops: (files: File[]) => {
+      const body = new FormData()
+      for (const f of files) body.append('files', f, f.name)
+      return api<Pick<DropView, 'code' | 'filename' | 'expiresAt'>[]>('/api/dcsn/drops', { method: 'POST', body })
+    },
     closeSite: (id: string) => api<SiteView>(`${base}/${enc(id)}/close`, { method: 'POST' }),
   }
 }

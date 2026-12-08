@@ -236,7 +236,35 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
     'POST /dcsn/review/single/:id': authed((req, ctx) => save(single(req), req, ctx, true)),
     'POST /dcsn/review/collection/:id/:itemId': authed((req, ctx) => save(collItem(req), req, ctx, true)),
   }
-  const routes = Object.entries({ ...builtin, ...reads, ...writes, ...(opts.routes ?? {}) }).map(([k, h]) => ({ ...compile(k), h }))
+  // 媒體與分類節點（Task 10）。形狀依 endpoints.md：
+  //  - POST /dcsn/media/upload：multipart 欄位名只認 `file`（其他名稱 400 error.media_not_found，見「Media 庫」一節），
+  //    成功回完整 media 物件 {_id, alt, dimensions, ext, name, path, size, thumbnail_path, upload_time, upload_user}。
+  //  - POST /dcsn/category/{categoryId}/{related}?lang：body {name, slug, order, customFields, parentId?}，回 201 {data:{id}}（schema-fields.md「第 2 步」）。
+  const media: Record<string, FakeHandler> = {
+    'POST /dcsn/media/upload': authed((req, ctx) => {
+      const b = req.body as { field?: string, filename?: string, data?: Buffer } | null
+      if (!b || typeof b !== 'object' || b.field !== 'file' || !b.data?.length) return ctx.send(400, { error: 'error.media_not_found' })
+      const n = state.media.length + 1
+      const dot = (b.filename ?? '').lastIndexOf('.')
+      const ext = dot >= 0 ? (b.filename ?? '').slice(dot + 1).toLowerCase() : ''
+      const name = `m${n}`
+      const obj = {
+        _id: `media-${n}`, alt: '', dimensions: { width: 10, height: 10 }, ext, name,
+        path: `/api/files/${name}.${ext}`, size: b.data.length, thumbnail_path: `/api/files/thumbnails/${name}.${ext}`,
+        upload_time: new Date(ctx.now()).toISOString(), upload_user: req.user!.username,
+      }
+      state.media.push(obj)
+      return ctx.send(200, obj)
+    }),
+    'POST /dcsn/category/:categoryId/:type': authed((req, ctx) => {
+      const b = (req.body ?? {}) as { name?: unknown, slug?: unknown, order?: unknown, parentId?: unknown }
+      if (typeof b.name !== 'string' || !b.name || typeof b.slug !== 'string' || !b.slug) return ctx.send(400, { error: 'name and slug are required' })
+      const id = `node-${state.categories.length + 1}`
+      state.categories.push({ id, slug: b.slug, name: b.name, order: b.order, parentId: b.parentId ?? null })
+      return ctx.send(201, { data: { id } })
+    }),
+  }
+  const routes = Object.entries({ ...builtin, ...reads, ...writes, ...media, ...(opts.routes ?? {}) }).map(([k, h]) => ({ ...compile(k), h }))
 
   const server = createServer(async (rq: IncomingMessage, rs: ServerResponse) => {
     const chunks: Buffer[] = []

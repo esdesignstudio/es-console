@@ -42,3 +42,12 @@ export interface ConnectionView {
   createdAt: string
   lastUsedAt: string | null
 }
+
+/** 上傳區的一個檔案：6 碼代碼給 AI 引用。日期是 ISO 字串。 */
+export interface DropView {
+  code: string
+  filename: string
+  contentType: string
+  size: number
+  expiresAt: string
+}

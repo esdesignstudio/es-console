@@ -2,6 +2,8 @@
 import type { SiteDoc, SiteRepo } from '../../layers/dcsn/server/utils/sites'
 import type { ClientDoc } from '../../layers/dcsn/server/utils/oauth/clients'
 import type { DraftKey, DraftMarkDoc, DraftMarkRepo, SnapshotDoc, SnapshotRepo } from '../../layers/dcsn/server/utils/content'
+import type { DropDoc, DropRepo } from '../../layers/dcsn/server/utils/media'
+import type { CleanupStore } from '../../layers/dcsn/server/utils/cleanup'
 import type { CodeDoc, OauthRepo, RequestDoc, TokenDoc } from '../../layers/dcsn/server/utils/oauth/token'
 
 export interface MemRepo<T extends { id: string }> {
@@ -132,5 +134,43 @@ export function memSnapshotRepo(): SnapshotRepo & { rows: SnapshotDoc[] } {
     insert: async doc => m.insert({ ...doc, afterVersion: null, createdAt: new Date() }),
     setAfterVersion: async (id, version) => { m.update(id, { afterVersion: version }) },
     findById: async id => m.find(r => r.id === id),
+  }
+}
+
+/** 上傳區紀錄的記憶體版。collide 指定前幾次 insert 要假裝代碼撞號（回 null）。 */
+export function memDropRepo(opts: { collide?: number } = {}): DropRepo & { rows: DropDoc[], attempts: number } {
+  const m = createMemRepo<DropDoc>('drop')
+  let collide = opts.collide ?? 0
+  const repo = {
+    rows: m.rows,
+    attempts: 0,
+    insert: async (doc: Omit<DropDoc, 'id' | 'createdAt'>) => {
+      repo.attempts++
+      if (collide > 0) { collide--; return null }
+      if (m.find(r => r.code === doc.code)) return null
+      return m.insert({ ...doc, createdAt: new Date() })
+    },
+    findByCode: async (code: string, now: Date) => m.find(r => r.code === code && r.expiresAt > now),
+    listByOwner: async (sub: string, now: Date) => m.filter(r => r.ownerSub === sub && r.expiresAt > now),
+    listExpired: async (now: Date) => m.filter(r => r.expiresAt <= now),
+    remove: async (id: string) => { m.remove(id) },
+  }
+  return repo
+}
+
+/** 清理用儲存層的記憶體版：直接刪掉傳進來的各列陣列（可以是 memOauthRepo 的 requestRows 等）。 */
+export function memCleanupStore(rows: { requests: { expiresAt: Date }[], codes: { expiresAt: Date }[], tokens: { kind: string, expiresAt: Date, revokedAt: Date | null }[], snapshots: { createdAt: Date }[] }): CleanupStore {
+  const purge = <T>(arr: T[], pred: (x: T) => boolean) => {
+    let n = 0
+    for (let i = arr.length - 1; i >= 0; i--) if (pred(arr[i]!)) { arr.splice(i, 1); n++ }
+    return n
+  }
+  return {
+    deleteExpiredOauthRequests: async now => purge(rows.requests, r => r.expiresAt < now),
+    deleteExpiredOauthCodes: async now => purge(rows.codes, r => r.expiresAt < now),
+    deleteStaleTokens: async c => purge(rows.tokens, t => t.kind === 'access'
+      ? t.expiresAt < c.accessExpiredBefore
+      : t.expiresAt < c.refreshExpiredBefore || (t.revokedAt !== null && t.revokedAt < c.refreshRevokedBefore)),
+    deleteSnapshotsBefore: async cutoff => purge(rows.snapshots, s => s.createdAt < cutoff),
   }
 }
