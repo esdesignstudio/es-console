@@ -58,13 +58,13 @@ describe('startAuthorize', () => {
   it('redirect_uri 省略：只有一個註冊值就用它；多個 → 400', async () => {
     const one = await setup()
     expect(loc(await one.start({ redirect_uri: undefined })).pathname).toBe('/dcsn/connect')
-    const two = await setup([REDIRECT, 'https://claude.ai/cb'])
+    const two = await setup([REDIRECT, 'https://claude.ai/api/mcp/auth_callback'])
     await expect(two.start({ redirect_uri: undefined })).rejects.toMatchObject({ statusCode: 400 })
   })
   it('缺 code_challenge → 轉址帶 error=invalid_request 與 state（編碼正確、保留原有 query）', async () => {
-    const { start, repo } = await setup(['https://claude.ai/cb?a=1'])
-    const r = loc(await start({ redirect_uri: 'https://claude.ai/cb?a=1', code_challenge: undefined }))
-    expect(`${r.origin}${r.pathname}`).toBe('https://claude.ai/cb')
+    const { start, repo } = await setup(['http://127.0.0.1:33418/cb?a=1'])
+    const r = loc(await start({ redirect_uri: 'http://127.0.0.1:33418/cb?a=1', code_challenge: undefined }))
+    expect(`${r.origin}${r.pathname}`).toBe('http://127.0.0.1:33418/cb')
     expect(r.searchParams.get('a')).toBe('1')
     expect(r.searchParams.get('error')).toBe('invalid_request')
     expect(r.searchParams.get('state')).toBe('st 1&x')

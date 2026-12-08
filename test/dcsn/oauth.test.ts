@@ -61,12 +61,12 @@ describe('registerClient', () => {
       expect(await registerClient(repo.clients, { redirect_uris: [bad] }), bad).toMatchObject({ error: 'invalid_redirect_uri' })
     expect(repo.clientRows).toHaveLength(0)
   })
-  it('redirect_uri 主機白名單：claude.ai、claude.com（https、預設埠）與本機回環位址（任意埠）可以', async () => {
+  it('redirect_uri 白名單：claude.ai、claude.com 的 /api/mcp/auth_callback（https、預設埠）與本機回環位址（任意埠、可帶 query）可以', async () => {
     const repo = memOauthRepo()
     for (const good of [
       'https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback',
       'http://localhost:33418/callback', 'https://localhost/cb', 'http://127.0.0.1:8080/cb', 'https://127.0.0.1:9/cb',
-      'http://[::1]:5555/callback', 'http://localhost/cb',
+      'http://[::1]:5555/callback', 'http://localhost/cb', 'http://127.0.0.1:33418/cb?a=1',
     ]) {
       expect(isAllowedRedirectUri(good), good).toBe(true)
       expect(await registerClient(repo.clients, { redirect_uris: [good] }), good).toMatchObject({ redirect_uris: [good] })
@@ -86,6 +86,13 @@ describe('registerClient', () => {
       'https://claude.ai:443/api/mcp/auth_callback', // 寫出預設埠（未正規化）
       'http://claude.ai/api/mcp/auth_callback', // claude.ai 只收 https
       'https://claude.ai./cb', // 結尾點
+      // claude.ai／claude.com 只收路徑完全等於 /api/mcp/auth_callback、沒有 query
+      'https://claude.ai/cb', 'https://claude.com/', 'https://claude.ai/api/mcp/other',
+      'https://claude.ai/API/MCP/AUTH_CALLBACK', 'https://claude.ai/api/mcp/Auth_Callback',
+      'https://claude.ai/api/mcp/auth_callback/', 'https://claude.ai/api/mcp/auth_callback/../x', 'https://claude.ai/api/mcp/auth_callback/x',
+      'https://claude.ai/api/mcp/auth_callback?next=https://evil.example', 'https://claude.ai/api/mcp/auth_callback?',
+      'https://claude.ai/api/mcp/auth_callback%2F..%2Fx', 'https://claude.ai//api/mcp/auth_callback',
+      'https://claude.ai/redirect?to=https://evil.example/api/mcp/auth_callback',
       'https://localhost.evil.com/cb', 'http://127.0.0.1.nip.io/cb', 'http://0.0.0.0:3000/cb', 'http://10.0.0.1/cb',
       'http://[::ffff:127.0.0.1]/cb', 'http://2130706433/cb',
       'javascript:alert(1)', 'claude://callback', 'ftp://localhost/cb',
