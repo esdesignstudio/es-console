@@ -49,6 +49,8 @@ export class DcsnSession {
 
   private ensureToken(): Promise<string> {
     if (this.token) return Promise.resolve(this.token)
+    // 封鎖期間不能開新的登入（並行請求晚一步處理 401 時也會走到這裡）
+    if (this.now() < this.blockedUntil) return Promise.reject(new DcsnAuthError('LOGIN_BLOCKED'))
     // 並行的登入共用同一個 Promise
     this.loginPromise ??= this.login().finally(() => { this.loginPromise = null })
     return this.loginPromise

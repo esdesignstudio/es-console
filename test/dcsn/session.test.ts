@@ -9,6 +9,8 @@ const KEY = 'k'.repeat(32)
 const PW = 'secret-pw-123'
 let fake: FakeDcsn
 let t = 1_000_000
+/** 讓 who=b 的請求卡住，直到測試放行 */
+let gate: Promise<void> = Promise.resolve()
 const now = () => t
 
 const cred = (over: Partial<SiteCredentials> = {}, pw = PW): SiteCredentials =>
@@ -19,8 +21,11 @@ const someoneElseLogsIn = () => dcsnRequest(fake.base, 'POST', '/dcsn/login', { 
 beforeAll(async () => {
   fake = await startFakeDcsn({
     now,
-    users: { dev: { password: PW, role: 'developer' }, locked: { password: 'x', role: 'developer' } },
-    routes: { 'GET /dcsn/always401': (_r, ctx) => ctx.send(401, { error: 'unauthorized' }) },
+    users: { dev: { password: PW, role: 'developer' }, dev3: { password: PW, role: 'developer' }, dev4: { password: PW, role: 'developer' }, locked: { password: 'x', role: 'developer' } },
+    routes: {
+      'GET /dcsn/gated401': async (req, ctx) => { if (req.query.who === 'b') await gate; return ctx.send(401, { error: 'unauthorized' }) },
+      'GET /dcsn/always401': (_r, ctx) => ctx.send(401, { error: 'unauthorized' }),
+    },
   })
 })
 afterAll(() => fake.close())
@@ -68,6 +73,35 @@ describe('DcsnSession', () => {
     const before = logins()
     await expect(s.call('GET', '/dcsn/get_login_user')).rejects.toMatchObject({ code: 'LOGIN_BLOCKED' })
     expect(logins()).toBe(before)
+  })
+
+  it('並行 401：先到的重登失敗並封鎖，後處理 401 的請求不能再開登入', async () => {
+    const s = new DcsnSession(cred({ username: 'dev3' }), KEY, now)
+    await s.call('GET', '/dcsn/get_login_user')
+    let release!: () => void
+    gate = new Promise<void>((r) => { release = r })
+    const b = s.call('GET', '/dcsn/gated401', { query: { who: 'b' } }).catch(x => x)
+    const wait = async (cond: () => boolean) => { for (let i = 0; i < 200 && !cond(); i++) await new Promise(r => setTimeout(r, 5)) }
+    await wait(() => fake.calls.some(c => c.path === '/dcsn/gated401'))
+    fake.state.users.dev3!.password = 'changed'
+    await expect(s.call('GET', '/dcsn/gated401', { query: { who: 'a' } })).rejects.toMatchObject({ code: 'LOGIN_FAILED' })
+    const n = logins()
+    release()
+    expect(await b).toMatchObject({ code: 'LOGIN_BLOCKED' })
+    expect(logins()).toBe(n)
+  })
+
+  it('並行 401：重登後仍 401 而封鎖時，另一個請求不能再開登入', async () => {
+    const s = new DcsnSession(cred({ username: 'dev4' }), KEY, now)
+    await s.call('GET', '/dcsn/get_login_user')
+    let release!: () => void
+    gate = new Promise<void>((r) => { release = r })
+    const b = s.call('GET', '/dcsn/gated401', { query: { who: 'b' } }).catch(x => x)
+    await expect(s.call('GET', '/dcsn/gated401', { query: { who: 'a' } })).rejects.toMatchObject({ code: 'UNAUTHORIZED_AFTER_RELOGIN' })
+    const n = logins()
+    release()
+    expect(await b).toMatchObject({ code: 'LOGIN_BLOCKED' })
+    expect(logins()).toBe(n)
   })
 
   it('登入失敗後 30 分鐘內不再嘗試', async () => {
