@@ -37,6 +37,26 @@ export interface TokenDoc {
   createdAt: Date
 }
 
+/** 授權請求：/oauth/authorize 收到後暫存，使用者按下同意或拒絕前有效。 */
+export interface RequestDoc {
+  id: string
+  requestId: string
+  clientId: string
+  redirectUri: string
+  state: string
+  codeChallenge: string
+  resource: string
+  expiresAt: Date
+}
+
+export interface RequestRepo {
+  insert(doc: Omit<RequestDoc, 'id'>): Promise<RequestDoc>
+  /** 只讀：未過期才回傳。 */
+  find(requestId: string, now: Date): Promise<RequestDoc | null>
+  /** 原子取走（讀出並刪除）：未過期才回傳，同一筆並行只有一次拿得到。 */
+  take(requestId: string, now: Date): Promise<RequestDoc | null>
+}
+
 export interface CodeRepo {
   insert(doc: Omit<CodeDoc, 'id' | 'usedAt'>): Promise<CodeDoc>
   /** 原子取走：只有「未用過且未過期」的碼會被標記 usedAt 並回傳；其他情況回 null。 */
@@ -51,9 +71,11 @@ export interface TokenRepo {
   /** 撤銷同一次同意（grantId）底下尚未撤銷的所有 token。 */
   revokeGrant(grantId: string, now: Date): Promise<void>
   touch(hash: string, now: Date): Promise<void>
+  /** 某人名下尚未撤銷的 token（含已過期的，由呼叫端判斷）。 */
+  listBySub(sub: string): Promise<TokenDoc[]>
 }
 
-export interface OauthRepo { clients: ClientRepo, codes: CodeRepo, tokens: TokenRepo }
+export interface OauthRepo { clients: ClientRepo, requests: RequestRepo, codes: CodeRepo, tokens: TokenRepo }
 
 export interface TokenResponse {
   access_token: string

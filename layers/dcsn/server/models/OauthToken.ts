@@ -6,7 +6,7 @@ const schema = new mongoose.Schema({
   kind: { type: String, required: true, enum: ['access', 'refresh'] },
   grantId: { type: String, required: true, index: true },
   clientId: { type: String, required: true },
-  sub: { type: String, required: true },
+  sub: { type: String, required: true, index: true },
   name: { type: String, default: '' },
   expiresAt: { type: Date, required: true },
   rotatedAt: { type: Date, default: null },

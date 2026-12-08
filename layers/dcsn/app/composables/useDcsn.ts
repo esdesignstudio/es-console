@@ -1,4 +1,4 @@
-import type { SiteCreateInput, SitePatchInput, SiteView } from '../../shared/types'
+import type { ConnectionView, ConsentRequestView, SiteCreateInput, SitePatchInput, SiteView } from '../../shared/types'
 
 // 臘腸狗站台管理的 API 呼叫（打 console 自己的 /api/dcsn/*）。
 export function useDcsn() {
@@ -11,6 +11,10 @@ export function useDcsn() {
     createSite: (body: SiteCreateInput) => api<SiteView>(base, { method: 'POST', body }),
     updateSite: (id: string, body: SitePatchInput) => api<SiteView>(`${base}/${enc(id)}`, { method: 'PATCH', body }),
     openSite: (id: string, hours: 1 | 4 | 8) => api<SiteView>(`${base}/${enc(id)}/open`, { method: 'POST', body: { hours } }),
+    getConsentRequest: (id: string) => api<ConsentRequestView>(`/api/dcsn/oauth/request/${enc(id)}`),
+    consent: (req: string, approve: boolean) => api<{ redirectTo: string }>('/api/dcsn/oauth/consent', { method: 'POST', body: { req, approve } }),
+    listConnections: () => api<ConnectionView[]>('/api/dcsn/connections'),
+    revokeConnection: (grantId: string) => api<{ ok: true }>(`/api/dcsn/connections/${enc(grantId)}`, { method: 'DELETE' }),
     closeSite: (id: string) => api<SiteView>(`${base}/${enc(id)}/close`, { method: 'POST' }),
   }
 }

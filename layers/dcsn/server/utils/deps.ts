@@ -7,10 +7,12 @@ import { ensureAuditStore, recordAudit, requestIp } from '../../../../server/uti
 import type { ConsoleUser } from '../../../../server/utils/session'
 import DcsnSite from '../models/DcsnSite'
 import OauthClient from '../models/OauthClient'
+import OauthRequest from '../models/OauthRequest'
 import OauthCode from '../models/OauthCode'
 import OauthToken from '../models/OauthToken'
+import type { AuthzAudit } from './oauth/authorize'
 import type { ClientDoc } from './oauth/clients'
-import type { CodeDoc, OauthRepo, TokenDoc } from './oauth/token'
+import type { CodeDoc, OauthRepo, RequestDoc, TokenDoc } from './oauth/token'
 import { dcsnSecretKey } from './secret'
 import { verifyLoginWith, type SiteDoc, type SiteInsert, type SiteRepo, type SitesDeps } from './sites'
 
@@ -77,6 +79,10 @@ export function dcsnDepsOf(event: H3Event, user: ConsoleUser): DcsnDeps {
 // ---- OAuth ----
 
 const clientOf = (r: any): ClientDoc => ({ id: String(r._id), clientId: r.clientId, clientName: r.clientName, redirectUris: r.redirectUris, createdAt: r.createdAt })
+const requestOf = (r: any): RequestDoc => ({
+  id: String(r._id), requestId: r.requestId, clientId: r.clientId, redirectUri: r.redirectUri, state: r.state ?? '',
+  codeChallenge: r.codeChallenge, resource: r.resource ?? '', expiresAt: r.expiresAt,
+})
 const codeOf = (r: any): CodeDoc => ({
   id: String(r._id), codeHash: r.codeHash, clientId: r.clientId, redirectUri: r.redirectUri, codeChallenge: r.codeChallenge,
   ...(r.resource ? { resource: r.resource } : {}), sub: r.sub, name: r.name ?? '', grantId: r.grantId, expiresAt: r.expiresAt, usedAt: r.usedAt ?? null,
@@ -97,6 +103,22 @@ export function mongoOauthRepo(): OauthRepo {
         await connectDb()
         const r = await OauthClient.findOne({ clientId }).lean()
         return r ? clientOf(r) : null
+      },
+    },
+    requests: {
+      async insert(doc) {
+        await connectDb()
+        return requestOf((await OauthRequest.create(doc)).toObject())
+      },
+      async find(requestId, now) {
+        await connectDb()
+        const r = await OauthRequest.findOne({ requestId, expiresAt: { $gt: now } }).lean()
+        return r ? requestOf(r) : null
+      },
+      async take(requestId, now) {
+        await connectDb()
+        const r = await OauthRequest.findOneAndDelete({ requestId, expiresAt: { $gt: now } }).lean()
+        return r ? requestOf(r) : null
       },
     },
     codes: {
@@ -142,6 +164,15 @@ export function mongoOauthRepo(): OauthRepo {
         await connectDb()
         await OauthToken.updateOne({ hash }, { $set: { lastUsedAt: now } })
       },
+      async listBySub(sub) {
+        await connectDb()
+        return (await OauthToken.find({ sub, revokedAt: null }).lean()).map(tokenOf)
+      },
     },
   }
+}
+
+/** 同意頁與撤銷連線寫操作紀錄用的依賴。 */
+export function oauthAuditOf(event: H3Event): AuthzAudit {
+  return { audit: recordAudit, ensureAuditStore, ip: requestIp(event) }
 }

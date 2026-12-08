@@ -55,6 +55,12 @@ describe('registerClient', () => {
     expect(ok).toMatchObject({ token_endpoint_auth_method: 'none', redirect_uris: expect.any(Array), grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] })
     expect(repo.clientRows).toHaveLength(1)
   })
+  it('網址片段、反斜線、未正規化的 redirect_uri 都拒絕', async () => {
+    const repo = memOauthRepo()
+    for (const bad of ['https://x/cb#', 'https://x/cb#frag', 'http://localhost\\@evil.com/', 'https://x', 'HTTPS://X/cb', 'https://x/a/../cb'])
+      expect(await registerClient(repo.clients, { redirect_uris: [bad] }), bad).toMatchObject({ error: 'invalid_redirect_uri' })
+    expect(repo.clientRows).toHaveLength(0)
+  })
   it('超過 5 個、0 個、名稱太長、非 none 驗證方式都拒絕', async () => {
     const repo = memOauthRepo()
     const six = Array.from({ length: 6 }, (_, i) => `https://a.example/${i}`)

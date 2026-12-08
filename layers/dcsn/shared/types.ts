@@ -25,3 +25,18 @@ export interface SiteCreateInput {
 }
 
 export type SitePatchInput = Partial<Omit<SiteCreateInput, 'key'>>
+
+/** 同意頁要顯示的授權請求（不含 code_challenge）。 */
+export interface ConsentRequestView {
+  clientName: string
+  name: string
+  expiresAt: string
+}
+
+/** 「我的連線」一列：同一次同意（grantId）。 */
+export interface ConnectionView {
+  grantId: string
+  clientName: string
+  createdAt: string
+  lastUsedAt: string | null
+}

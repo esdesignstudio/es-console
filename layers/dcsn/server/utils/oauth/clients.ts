@@ -31,16 +31,18 @@ const GRANTS = ['authorization_code', 'refresh_token']
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** https 都可以；http 只允許 localhost／127.0.0.1（任意 port）。不接受網址片段與帳密。 */
+/** https 都可以；http 只允許 localhost／127.0.0.1（任意 port）。不接受網址片段、反斜線、帳密與未正規化的寫法。 */
 export function isAllowedRedirectUri(raw: unknown): boolean {
   if (typeof raw !== 'string' || raw.length > 2000) return false
+  // 字串要已是正規化形式，授權時才能逐字比對、302 Location 也才不會被解析差異動手腳。
+  if (raw.includes('#') || raw.includes('\\')) return false
   let u: URL
   try {
     u = new URL(raw)
   } catch {
     return false
   }
-  if (u.hash || u.username || u.password) return false
+  if (raw !== u.href || u.hash || u.username || u.password) return false
   if (u.protocol === 'https:') return true
   return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')
 }

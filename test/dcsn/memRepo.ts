@@ -1,7 +1,7 @@
 // 測試用的記憶體 repo：給 dcsn 各 service 的測試共用（站台、OAuth、快照、計畫……）。
 import type { SiteDoc, SiteRepo } from '../../layers/dcsn/server/utils/sites'
 import type { ClientDoc } from '../../layers/dcsn/server/utils/oauth/clients'
-import type { CodeDoc, OauthRepo, TokenDoc } from '../../layers/dcsn/server/utils/oauth/token'
+import type { CodeDoc, OauthRepo, RequestDoc, TokenDoc } from '../../layers/dcsn/server/utils/oauth/token'
 
 export interface MemRepo<T extends { id: string }> {
   rows: T[]
@@ -51,18 +51,29 @@ export function memSiteRepo(): SiteRepo & { rows: SiteDoc[] } {
   }
 }
 
-/** OAuth 三個 repo 的記憶體版。consume／markRotated 在第一個 await 之前就完成檢查與寫入，等同原子操作。 */
-export function memOauthRepo(opts: { insertDelay?: boolean } = {}): OauthRepo & { clientRows: ClientDoc[], codeRows: CodeDoc[], tokenRows: TokenDoc[] } {
+/** OAuth 四個 repo 的記憶體版。consume／markRotated 在第一個 await 之前就完成檢查與寫入，等同原子操作。 */
+export function memOauthRepo(opts: { insertDelay?: boolean } = {}): OauthRepo & { clientRows: ClientDoc[], requestRows: RequestDoc[], codeRows: CodeDoc[], tokenRows: TokenDoc[] } {
   const clients = createMemRepo<ClientDoc>('cli')
+  const requests = createMemRepo<RequestDoc>('req')
   const codes = createMemRepo<CodeDoc>('code')
   const tokens = createMemRepo<TokenDoc>('tok')
   return {
     clientRows: clients.rows,
+    requestRows: requests.rows,
     codeRows: codes.rows,
     tokenRows: tokens.rows,
     clients: {
       insert: async doc => clients.insert({ ...doc, createdAt: new Date() }),
       findByClientId: async clientId => clients.find(r => r.clientId === clientId),
+    },
+    requests: {
+      insert: async doc => requests.insert(doc),
+      find: async (requestId, now) => requests.find(r => r.requestId === requestId && r.expiresAt > now),
+      take: async (requestId, now) => {
+        const r = requests.find(x => x.requestId === requestId && x.expiresAt > now)
+        if (r) requests.remove(r.id)
+        return r
+      },
     },
     codes: {
       insert: async doc => codes.insert({ ...doc, usedAt: null }),
@@ -88,6 +99,7 @@ export function memOauthRepo(opts: { insertDelay?: boolean } = {}): OauthRepo & 
         const r = tokens.find(t => t.hash === hash)
         if (r) tokens.update(r.id, { lastUsedAt: now })
       },
+      listBySub: async sub => tokens.filter(t => t.sub === sub && t.revokedAt === null),
     },
   }
 }
