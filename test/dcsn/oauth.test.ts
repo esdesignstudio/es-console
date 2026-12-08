@@ -13,8 +13,8 @@ const CHALLENGE = createHash('sha256').update(VERIFIER).digest('base64url')
 const NOW = new Date('2026-12-08T00:00:00Z')
 const later = (ms: number) => new Date(NOW.getTime() + ms)
 
-async function setup() {
-  const repo = memOauthRepo()
+async function setup(opts: { insertDelay?: boolean } = {}) {
+  const repo = memOauthRepo(opts)
   const reg = await registerClient(repo.clients, { client_name: 'Claude', redirect_uris: [REDIRECT] })
   if ('error' in reg) throw new Error('register failed')
   const code = await createAuthCode(repo, {
@@ -152,6 +152,20 @@ describe('refresh', () => {
     expect(await exchange({ ...base, refresh_token: t.refresh_token }, later(30 * 24 * 3600_000 + 1))).toMatchObject({ error: 'invalid_grant' })
     expect(await exchange({ ...base, refresh_token: t.refresh_token, client_id: 'other' }, later(1000))).toMatchObject({ error: 'invalid_grant' })
     expect(await exchange({ ...base, refresh_token: t.access_token }, later(1000))).toMatchObject({ error: 'invalid_grant' })
+  })
+})
+
+describe('refresh 並行重用', () => {
+  it('同一個 refresh token 並行兩次：整條連線所有 token 都被撤銷，新發的 access 驗不過', async () => {
+    const s = await setup({ insertDelay: true })
+    const t = await s.exchange(s.form())
+    if (!isTokens(t)) throw new Error('exchange failed')
+    const form = { grant_type: 'refresh_token', refresh_token: t.refresh_token, client_id: s.reg.client_id }
+    const results = await Promise.all([s.exchange(form, later(1000)), s.exchange(form, later(1000))])
+    expect(results.every(r => !isTokens(r))).toBe(true)
+    expect(s.repo.tokenRows.length).toBeGreaterThan(2)
+    expect(s.repo.tokenRows.every(x => x.revokedAt)).toBe(true)
+    expect(await verifyBearer(s.repo, `Bearer ${t.access_token}`, later(2000))).toBeNull()
   })
 })
 

@@ -128,7 +128,7 @@ export function mongoOauthRepo(): OauthRepo {
       async markRotated(hash, now) {
         await connectDb()
         const r = await OauthToken.findOneAndUpdate(
-          { hash, kind: 'refresh', rotatedAt: null },
+          { hash, kind: 'refresh', rotatedAt: null, revokedAt: null, expiresAt: { $gt: now } },
           { $set: { rotatedAt: now } },
           { new: true },
         ).lean()

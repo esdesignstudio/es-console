@@ -52,7 +52,7 @@ export function memSiteRepo(): SiteRepo & { rows: SiteDoc[] } {
 }
 
 /** OAuth 三個 repo 的記憶體版。consume／markRotated 在第一個 await 之前就完成檢查與寫入，等同原子操作。 */
-export function memOauthRepo(): OauthRepo & { clientRows: ClientDoc[], codeRows: CodeDoc[], tokenRows: TokenDoc[] } {
+export function memOauthRepo(opts: { insertDelay?: boolean } = {}): OauthRepo & { clientRows: ClientDoc[], codeRows: CodeDoc[], tokenRows: TokenDoc[] } {
   const clients = createMemRepo<ClientDoc>('cli')
   const codes = createMemRepo<CodeDoc>('code')
   const tokens = createMemRepo<TokenDoc>('tok')
@@ -72,10 +72,13 @@ export function memOauthRepo(): OauthRepo & { clientRows: ClientDoc[], codeRows:
       },
     },
     tokens: {
-      insert: async doc => tokens.insert({ ...doc, createdAt: new Date(), rotatedAt: null, revokedAt: null, lastUsedAt: null }),
+      insert: async (doc) => {
+        if (opts.insertDelay) await new Promise(r => setTimeout(r, 0))
+        return tokens.insert({ ...doc, createdAt: new Date(), rotatedAt: null, revokedAt: null, lastUsedAt: null })
+      },
       findByHash: async hash => tokens.find(t => t.hash === hash),
       markRotated: async (hash, now) => {
-        const r = tokens.find(t => t.hash === hash && t.kind === 'refresh' && t.rotatedAt === null)
+        const r = tokens.find(t => t.hash === hash && t.kind === 'refresh' && t.rotatedAt === null && t.revokedAt === null && t.expiresAt > now)
         return r ? tokens.update(r.id, { rotatedAt: now }) : null
       },
       revokeGrant: async (grantId, now) => {

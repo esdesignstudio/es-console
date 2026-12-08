@@ -46,7 +46,7 @@ export interface CodeRepo {
 export interface TokenRepo {
   insert(doc: Omit<TokenDoc, 'id' | 'createdAt' | 'rotatedAt' | 'revokedAt' | 'lastUsedAt'>): Promise<TokenDoc>
   findByHash(hash: string): Promise<TokenDoc | null>
-  /** 原子輪替：只有尚未輪替的 refresh token 會被標記 rotatedAt 並回傳；已輪替過回 null。 */
+  /** 原子輪替：只有尚未輪替、未撤銷、未過期的 refresh token 會被標記 rotatedAt 並回傳；已輪替過回 null。 */
   markRotated(hash: string, now: Date): Promise<TokenDoc | null>
   /** 撤銷同一次同意（grantId）底下尚未撤銷的所有 token。 */
   revokeGrant(grantId: string, now: Date): Promise<void>
@@ -138,11 +138,19 @@ async function fromRefresh(repo: OauthRepo, form: TokenForm, now: Date): Promise
   if (cur.revokedAt || cur.expiresAt <= now) return bad
   const taken = await repo.tokens.markRotated(hash, now)
   if (!taken) {
-    // 已輪替過的 refresh token 又被拿來用：可能外洩，整條連線撤銷。
+    // 已輪替過（或剛被撤銷）的 refresh token 又被拿來用：可能外洩，整條連線撤銷。
     await repo.tokens.revokeGrant(cur.grantId, now)
     return bad
   }
-  return issue(repo, { grantId: cur.grantId, clientId: cur.clientId, sub: cur.sub, name: cur.name }, now)
+  const out = await issue(repo, { grantId: cur.grantId, clientId: cur.clientId, sub: cur.sub, name: cur.name }, now)
+  // 並行的重用偵測可能在我們寫入新 token 的空檔撤銷整條連線，漏掉剛發的 token。
+  // 寫完後重讀舊 refresh token：若已被撤銷，就把這次發的也撤銷並拒絕。
+  const after = await repo.tokens.findByHash(hash)
+  if (!after || after.revokedAt) {
+    await repo.tokens.revokeGrant(cur.grantId, now)
+    return bad
+  }
+  return out
 }
 
 /** 處理 `/oauth/token`。`origin` 用來檢查 `resource`（要等於 `origin/mcp`）。 */
