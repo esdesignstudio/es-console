@@ -7,6 +7,7 @@ export default defineAppConfig({
         { label: '上傳區', to: '/dcsn/uploads' },
         { label: '備份與還原', to: '/dcsn/backups' },
         { label: '我的連線', to: '/dcsn/connections' },
+        { label: '所有連線', to: '/dcsn/all-connections', flag: 'dcsnAdmin' },
       ],
     },
   ],

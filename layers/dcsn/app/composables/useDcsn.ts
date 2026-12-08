@@ -1,4 +1,4 @@
-import type { ConnectionView, ConsentRequestView, DropView, SchemaBackupView, SchemaPlanView, SiteCreateInput, SitePatchInput, SiteView, SnapshotListItem, SnapshotListPage, SnapshotRestoreResult } from '../../shared/types'
+import type { AdminConnectionView, ConnectionView, ConsentRequestView, DropView, SchemaBackupView, SchemaPlanView, SiteCreateInput, SitePatchInput, SiteView, SnapshotListItem, SnapshotListPage, SnapshotRestoreResult } from '../../shared/types'
 
 // 臘腸狗站台管理的 API 呼叫（打 console 自己的 /api/dcsn/*）。
 export function useDcsn() {
@@ -15,6 +15,8 @@ export function useDcsn() {
     consent: (req: string, approve: boolean) => api<{ redirectTo: string }>('/api/dcsn/oauth/consent', { method: 'POST', body: { req, approve } }),
     listConnections: () => api<ConnectionView[]>('/api/dcsn/connections'),
     revokeConnection: (grantId: string) => api<{ ok: true }>(`/api/dcsn/connections/${enc(grantId)}`, { method: 'DELETE' }),
+    listAllConnections: () => api<AdminConnectionView[]>('/api/dcsn/admin/connections'),
+    adminRevokeConnection: (grantId: string) => api<{ ok: true }>(`/api/dcsn/admin/connections/${enc(grantId)}`, { method: 'DELETE' }),
     listDrops: () => api<DropView[]>('/api/dcsn/drops'),
     uploadDrops: (files: File[]) => {
       const body = new FormData()

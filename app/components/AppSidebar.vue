@@ -32,7 +32,9 @@ defineProps<{ open?: boolean }>()
 
 const route = useRoute()
 const appConfig = useAppConfig()
-const groups = computed(() => navGroups(appConfig.consoleModules as ConsoleModule[]))
+// 各 layer 可以設旗標（例如臘腸狗管理員），控制帶 flag 的側欄項目要不要顯示
+const navFlags = useState<Record<string, boolean>>('consoleNavFlags', () => ({}))
+const groups = computed(() => visibleNavGroups(appConfig.consoleModules as ConsoleModule[], navFlags.value))
 const { collapsed, toggle } = useSidebarCollapsed()
 
 function isActive(to: string): boolean {

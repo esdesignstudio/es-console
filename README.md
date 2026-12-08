@@ -48,6 +48,7 @@ pnpm build        # 正式建置，輸出 .output/
 | `DCSN_MCP_ENABLED` | 臘腸狗 MCP 總開關，預設 `false`；compose 帶進 `NUXT_DCSN_MCP_ENABLED` |
 | `NUXT_DCSN_SECRET_KEY` | 專用帳號密碼的加密金鑰，至少 32 字元；換掉後所有站台要重新輸入專用帳號密碼 |
 | `NUXT_DCSN_RETENTION_DAYS` | 內容快照與 schema 備份保留天數，預設 90 |
+| `NUXT_DCSN_ADMIN_SUBS` | 臘腸狗管理員的 StudioCore 使用者 id（SSO sub），逗號分隔；空 = 沒有管理員。只有名單內的人能用「所有連線」撤銷別人的連線 |
 
 `DEV_FAKE_LOGIN` 只給本機 `pnpm dev`，正式 `.env` 不要放。
 
@@ -148,7 +149,7 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 讓 claude.ai 透過遠端 MCP（`https://console.e-s.tw/mcp`）協助 PM 讀取與上稿臘腸狗（dcsn CMS）站台。**部署、改 nginx、開總開關都要 Les 明確同意。**
 
 ### 運作方式
-- console 在「臘腸狗」選單管理站台（網址與專用帳號）、連線、上傳區、內容快照、schema 計畫與備份。每個站台預設關閉，PM 要在 console「打開」才能被 AI 操作（預設 4 小時，可選 1、4、8 小時，到時自動關閉）。
+- console 在「臘腸狗」選單管理站台（網址與專用帳號）、連線（管理員另有「所有連線」）、上傳區、內容快照、schema 計畫與備份。每個站台預設關閉，PM 要在 console「打開」才能被 AI 操作（預設 4 小時，可選 1、4、8 小時，到時自動關閉）。
 - AI 工具：讀取（`list_sites`、`site_overview`、`get_schema`、`read_content`、`list_media`、`list_categories`）、寫入（`write_single_draft`、`save_collection_item`、`publish`）、媒體（`upload_media_from_url`、`upload_dropped_media`、`create_category_node`）、schema（`propose_schema_change`、`propose_taxonomy`、`get_plan`、`execute_plan`）。
 - 寫入預設只存草稿；寫入前先存內容快照，可在 console 還原。發布要 PM 明確同意。
 - 改 schema 只能提計畫，由 PM 在 console 核准（計畫 30 分鐘內有效），執行前自動備份，備份可還原。schema 只增不減。
@@ -163,7 +164,7 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 - 排程：每天 04:15（容器 `TZ=Asia/Taipei`）執行 `cleanup:dcsn`，清掉超過保留天數的快照、備份與過期上傳檔。
 
 ### 環境變數與主機設定
-- 環境變數見上表（`DCSN_MCP_ENABLED`、`NUXT_DCSN_SECRET_KEY`、`NUXT_DCSN_RETENTION_DAYS`）。`NUXT_DCSN_SECRET_KEY` 用 `openssl rand -hex 32` 產生，只放主機 `.env`，不貼進聊天或文件。
+- 環境變數見上表（`DCSN_MCP_ENABLED`、`NUXT_DCSN_SECRET_KEY`、`NUXT_DCSN_RETENTION_DAYS`、`NUXT_DCSN_ADMIN_SUBS`）。`NUXT_DCSN_SECRET_KEY` 用 `openssl rand -hex 32` 產生，只放主機 `.env`，不貼進聊天或文件。
 - 管理員角色判斷：`layers/dcsn/server/utils/sites.ts` 的 `DCSN_ADMIN_ROLES`，目前只有 `admin`，實測後依實際角色字串補上（見實測清單第 1 項）。
 - nginx：`deploy/nginx-console.conf` 已加上三組 `limit_req_zone` 與五個 location。**主機上的檔案已被 certbot 改過，不要整份覆蓋**，只把新的 `limit_req_zone`（server 外）與 location（加進 `listen 443` 的 server）手動加進去，`nginx -t` 通過後再 reload。
   - 對外開放：`/mcp`（20r/s、讀取逾時 120 秒、`client_max_body_size 10m`）、`/.well-known/oauth-*`、`/oauth/token`（每分鐘 30 次）、`/oauth/register`（每分鐘 5 次）。
@@ -172,11 +173,15 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 
 ### PM 停用或離職時
 console 沒有使用者資料庫，PM 的 SSO 帳號停用後，他之前授權的 claude.ai 連線不會自動失效（最多撐到 grant 的 90 天到期）。處理方式：
-1. 停用 SSO 帳號當天，請工程師到 console 主機的 Mongo 撤銷他名下所有連線（`sub` 是他在 StudioCore 的使用者 id，可從操作紀錄的 actor 查到）：
-   `db.dcsn_oauth_tokens.updateMany({ sub: '<sub>', revokedAt: null }, { $set: { revokedAt: new Date() } })`
+1. 停用 SSO 帳號當天，臘腸狗管理員到「臘腸狗 › 所有連線」找到他名下的連線，逐條按「撤銷」。撤銷會記在操作紀錄（`dcsn.oauth.admin_revoke`，不含 token）。
 2. 撤銷後他的 claude.ai 下一次呼叫 `/mcp` 會回 401，refresh 也會失敗。
 3. 一併撤銷他的 Figma 外掛 token（見「網頁轉 Figma」）。
 4. 到操作紀錄查他最近 90 天的 `dcsn.*` 操作，確認沒有異常寫入或發布。
+
+管理員名單：`.env` 的 `NUXT_DCSN_ADMIN_SUBS`，逗號分隔的 StudioCore 使用者 id（SSO 的 sub，可從操作紀錄的 actor 查到）。沒設或空字串時沒有人是管理員，「所有連線」頁與 `/api/dcsn/admin/*` 一律 403，側欄也不顯示。改名單要重啟容器。
+
+備援（頁面不能用時，請工程師到 console 主機的 Mongo 直接撤銷）：
+`db.dcsn_oauth_tokens.updateMany({ sub: '<sub>', revokedAt: null }, { $set: { revokedAt: new Date() } })`
 
 ### 實測
 部署到 SIT 後照 `docs/superpowers/plans/2026-12-08-dcsn-mcp-sit-checklist.md` 逐項檢查。**不要在正式站測 schema 改動。**

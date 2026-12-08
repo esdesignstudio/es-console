@@ -26,7 +26,7 @@
 - [ ] 6. 在家（白名單外）呼叫 `list_sites`、`read_content`、`write_single_draft`，確認可以用；打開 `/dcsn/sites` 應該被擋（403）。
 - [ ] 7. 有人用專用帳號登入 SIT 後台時，工具只重登一次，不會鎖帳號。
 - [ ] 8. 撤銷連線後，Claude 下一次呼叫拿到 401。
-- [ ] 8a. admin「所有連線」頁（實作待定，見 final-fix-report）：用另一個帳號建立連線，admin 在「所有連線」撤銷那一條後，claude.ai 端下一次呼叫被要求重新連線（401 後 refresh 也失敗）；操作紀錄有 `dcsn.oauth.admin_revoke`，不含 token。非 admin 開這個頁面與 API 回 403。
+- [ ] 8a. admin「所有連線」頁：先在主機 `.env` 設 `NUXT_DCSN_ADMIN_SUBS`（管理員的 StudioCore 使用者 id，逗號分隔）並重啟。管理員側欄看得到「臘腸狗 › 所有連線」，非管理員看不到、直接開 `/dcsn/all-connections` 顯示沒有權限、`/api/dcsn/admin/connections` 回 403。用另一個帳號建立連線，管理員在「所有連線」撤銷那一條後，claude.ai 端下一次呼叫被要求重新連線（401 後 refresh 也失敗）；操作紀錄有 `dcsn.oauth.admin_revoke`，不含 token。
 
 ## C. 唯讀工具的真實回應形狀
 

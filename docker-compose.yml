@@ -12,7 +12,7 @@ services:
       # 總開關：ss-uat 的 sidecar 出口封鎖驗證通過前保持 false（CLAUDE.md「網頁轉 Figma」）
       - NUXT_FIGMA_CAPTURE_ENABLED=${FIGMA_CAPTURE_ENABLED:-false}
       - NUXT_PUBLIC_FIGMA_CAPTURE_ENABLED=${FIGMA_CAPTURE_ENABLED:-false}
-      # 臘腸狗 MCP 總開關（預設 false）；NUXT_DCSN_SECRET_KEY、NUXT_DCSN_RETENTION_DAYS 寫在 .env
+      # 臘腸狗 MCP 總開關（預設 false）；NUXT_DCSN_SECRET_KEY、NUXT_DCSN_RETENTION_DAYS、NUXT_DCSN_ADMIN_SUBS 寫在 .env
       - NUXT_DCSN_MCP_ENABLED=${DCSN_MCP_ENABLED:-false}
     volumes:
       - es-console-uploads:/app/uploads   # 網頁轉 Figma 的擷取檔（uploads/figma-captures/<id>/）

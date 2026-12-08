@@ -4,6 +4,7 @@ export default defineNuxtConfig({
     dcsnMcpEnabled: 'false', // NUXT_DCSN_MCP_ENABLED，總開關；compose 用 DCSN_MCP_ENABLED 帶入
     dcsnSecretKey: '', // NUXT_DCSN_SECRET_KEY，專用帳號密碼的加密金鑰（至少 32 字元）
     dcsnRetentionDays: '90', // NUXT_DCSN_RETENTION_DAYS，快照與備份保留天數
+    dcsnAdminSubs: '', // NUXT_DCSN_ADMIN_SUBS，臘腸狗管理員的 StudioCore 使用者 id（SSO sub），逗號分隔；空 = 沒有管理員
   },
   nitro: {
     experimental: { tasks: true },
