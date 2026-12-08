@@ -22,6 +22,13 @@ describe('encryptSecret / decryptSecret', () => {
     tampered[0] = tampered[0]! ^ 1
     expect(() => decryptSecret([v, iv, tag, tampered.toString('base64url')].join('.'), k)).toThrow('DECRYPT_FAILED')
   })
+  it('tag 被截短或 IV 長度不對都丟 DECRYPT_FAILED', () => {
+    const [v, iv, tag, data] = encryptSecret('abc', k).split('.')
+    const shortTag = Buffer.from(tag!, 'base64url').subarray(0, 4).toString('base64url')
+    expect(() => decryptSecret([v, iv, shortTag, data].join('.'), k)).toThrow('DECRYPT_FAILED')
+    const badIv = Buffer.from(iv!, 'base64url').subarray(0, 8).toString('base64url')
+    expect(() => decryptSecret([v, badIv, tag, data].join('.'), k)).toThrow('DECRYPT_FAILED')
+  })
 })
 
 describe('token 工具', () => {

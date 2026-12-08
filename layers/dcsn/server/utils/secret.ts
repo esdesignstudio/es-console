@@ -27,7 +27,8 @@ export function decryptSecret(blob: string, key: string): string {
     const iv = Buffer.from(parts[1]!, 'base64url')
     const tag = Buffer.from(parts[2]!, 'base64url')
     const data = Buffer.from(parts[3]!, 'base64url')
-    const decipher = createDecipheriv('aes-256-gcm', deriveKey(key), iv)
+    if (iv.length !== 12 || tag.length !== 16) throw new Error('bad length')
+    const decipher = createDecipheriv('aes-256-gcm', deriveKey(key), iv, { authTagLength: 16 })
     decipher.setAuthTag(tag)
     return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8')
   } catch {
