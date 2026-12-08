@@ -175,7 +175,9 @@ export type MediaObject = Record<string, unknown> & { _id: string }
 
 export async function uploadToDcsn(session: DcsnSession, file: { filename: string, contentType: string, data: Buffer }): Promise<MediaObject> {
   // 送進客戶站媒體庫前最後一道檢查（抓網址、上傳區都會經過這裡；也擋掉檢查上線前就存進上傳區的檔案）
-  const unsafe = file.contentType === 'image/svg+xml' ? findUnsafeSvg(file.data) : null
+  // 自己再 sniff 一次，不只信呼叫端傳的 contentType（以後新增呼叫端也不會漏）
+  const isSvg = file.contentType === 'image/svg+xml' || sniffMediaType(file.data) === 'image/svg+xml'
+  const unsafe = isSvg ? findUnsafeSvg(file.data) : null
   if (unsafe) throw new MediaFetchError('UNSAFE_SVG', unsafe)
   // endpoints.md「Media 庫」：multipart 欄位名只認 `file`（`files`、`media` 都會 400 error.media_not_found）
   const res = await cmsCall(session, 'POST', '/dcsn/media/upload', {

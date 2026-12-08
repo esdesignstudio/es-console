@@ -23,6 +23,7 @@
     "mongoose": "^8.16.0",
     "nuxt": "4.5.2",
     "puppeteer-core": "^24.43.1",
+    "saxes": "^6.0.0",
     "tailwindcss": "~4.1.10",
     "vue": "3.5.46",
     "vue-router": "5.6.0",

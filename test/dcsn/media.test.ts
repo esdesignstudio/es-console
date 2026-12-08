@@ -179,41 +179,153 @@ describe('sniffMediaType', () => {
   })
 })
 
-describe('SVG 安全檢查（擋含 script 的 SVG）', () => {
-  const svg = (inner: string, attrs = '') => Buffer.from(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"${attrs}>${inner}</svg>`)
-  it('一般 SVG（路徑、漸層、內部 #錨點、外部 https 連結、文字）照常通過', () => {
+describe('SVG 安全檢查（白名單解析）', () => {
+  const NS = 'xmlns="http://www.w3.org/2000/svg"'
+  const XL = 'xmlns:xlink="http://www.w3.org/1999/xlink"'
+  const svg = (inner: string, attrs = '') => Buffer.from(`<?xml version="1.0"?><svg ${NS} ${XL}${attrs}>${inner}</svg>`)
+  const bad = (doc: Buffer | string, re: RegExp) => {
+    const r = findUnsafeSvg(Buffer.isBuffer(doc) ? doc : Buffer.from(doc))
+    expect(r, String(doc)).not.toBeNull()
+    expect(r, String(doc)).toMatch(re)
+  }
+
+  // 真實常見的正常 SVG（照 Figma、Illustrator、Inkscape 匯出的寫法），都要能通過
+  const FIGMA = `<svg width="120" height="40" viewBox="0 0 120 40" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g clip-path="url(#clip0_12_34)">
+<rect width="120" height="40" rx="8" fill="url(#paint0_linear_12_34)"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M10 10H30V30H10Z" fill="white" fill-opacity="0.8"/>
+<rect x="40" y="8" width="24" height="24" fill="url(#pattern0)"/>
+</g>
+<defs>
+<pattern id="pattern0" patternContentUnits="objectBoundingBox" width="1" height="1">
+<use xlink:href="#image0_12_34" transform="scale(0.01)"/>
+</pattern>
+<filter id="filter0_d" x="0" y="0" width="120" height="44" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dy="4"/><feGaussianBlur stdDeviation="2"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow"/>
+</filter>
+<linearGradient id="paint0_linear_12_34" x1="0" y1="0" x2="120" y2="40" gradientUnits="userSpaceOnUse">
+<stop stop-color="#16A34A"/><stop offset="1" stop-color="#15803D"/>
+</linearGradient>
+<clipPath id="clip0_12_34"><rect width="120" height="40" fill="white"/></clipPath>
+<image id="image0_12_34" width="100" height="100" xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="/>
+</defs>
+</svg>`
+  const ILLUSTRATOR = `<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_1" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60">
+  <defs>
+    <style>
+      .cls-1 { fill: #1d1d1b; }
+      .cls-2 { fill: url(#linear-gradient); font-family: NotoSansTC-Bold, 'Noto Sans TC'; }
+    </style>
+    <linearGradient id="linear-gradient" x1="0" y1="30" x2="200" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e60012"/><stop offset="1" stop-color="#f39800"/>
+    </linearGradient>
+  </defs>
+  <title>logo</title>
+  <polygon class="cls-1" points="0 0 20 0 10 20 0 0"/>
+  <text class="cls-2" transform="translate(30 40)"><tspan x="0" y="0">ES Design</tspan></text>
+</svg>`
+  const INKSCAPE = `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+<svg width="210mm" height="297mm" viewBox="0 0 210 297" version="1.1" id="svg1"
+   inkscape:version="1.3 (0e150ed6c4, 2023-07-21)" sodipodi:docname="drawing.svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg"
+   xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <sodipodi:namedview id="namedview1" pagecolor="#ffffff" inkscape:zoom="0.7"><inkscape:page x="0" y="0" width="210" height="297" id="page2"/></sodipodi:namedview>
+  <metadata id="metadata1"><rdf:RDF><cc:Work rdf:about=""><dc:format>image/svg+xml</dc:format><dc:title>logo</dc:title></cc:Work></rdf:RDF></metadata>
+  <defs id="defs1"><mask id="m1" maskUnits="userSpaceOnUse"><circle cx="50" cy="50" r="40" style="fill:#ffffff"/></mask><symbol id="s1"><path d="M0 0L10 10"/></symbol></defs>
+  <g inkscape:label="Layer 1" inkscape:groupmode="layer" id="layer1">
+    <svg:ellipse style="fill:#ff0000;stroke:#000000;stroke-width:0.26;filter:url(#f)" id="path1" cx="105" cy="148" rx="50" ry="30" sodipodi:type="arc"/>
+    <use href="#s1" x="5"/><path d="M1 1" mask="url(#m1)" sodipodi:nodetypes="cc"/>
+  </g>
+</svg>`
+  it('Figma、Illustrator、Inkscape 風格的一般 SVG 都通過（漸層、clipPath、pattern+內嵌 PNG、use#id、濾鏡、<style>、metadata、編輯器命名空間）', () => {
     expect(findUnsafeSvg(SVG)).toBeNull()
-    expect(findUnsafeSvg(svg('<defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs><path d="M0 0h10v10z" fill="url(#g)" stroke-linejoin="round"/><use href="#g"/><a href="https://example.com"><text>Click on the logo</text></a><style>.a{fill:red}</style>', ' viewBox="0 0 10 10" version="1.1"'))).toBeNull()
+    expect(findUnsafeSvg(Buffer.from(FIGMA))).toBeNull()
+    expect(findUnsafeSvg(Buffer.from(ILLUSTRATOR))).toBeNull()
+    expect(findUnsafeSvg(Buffer.from('﻿' + ILLUSTRATOR))).toBeNull()
+    expect(findUnsafeSvg(Buffer.from(INKSCAPE))).toBeNull()
   })
-  it('<script>：各種大小寫、命名空間前綴、標籤前空白都擋', () => {
-    for (const inner of ['<script>alert(1)</script>', '<SCRIPT>alert(1)</SCRIPT>', '<ScRiPt xlink:href="x.js"/>', '<svg:script>alert(1)</svg:script>', '<html:script xmlns:html="http://www.w3.org/1999/xhtml">x</html:script>', '< script>x</script>'])
-      expect(findUnsafeSvg(svg(inner)), inner).toMatch(/script/)
+  it('script：任何寫法都擋（大小寫、svg: 前綴、非 ASCII 前綴 <é:script>、XHTML 命名空間）', () => {
+    bad(svg('<script>alert(1)</script>'), /<script>/)
+    bad(svg('<SCRIPT>alert(1)</SCRIPT>'), /SCRIPT/)
+    bad(svg('<svg:script xmlns:svg="http://www.w3.org/2000/svg">alert(1)</svg:script>'), /<svg:script>/)
+    bad(svg('<é:script xmlns:é="http://www.w3.org/2000/svg">alert(1)</é:script>'), /<é:script>/)
+    bad(svg('<h:script xmlns:h="http://www.w3.org/1999/xhtml">alert(1)</h:script>'), /h:script.*xhtml/)
+    bad(svg('<script><![CDATA[alert(1)]]></script>'), /<script>/)
+    bad(svg('< script>x</script>'), /不是合法的 XML/)
   })
-  it('on* 事件屬性：大小寫、屬性前換行或 tab、等號前後空白、命名空間前綴都擋', () => {
-    for (const [inner, attrs] of [
-      ['', ' onload="alert(1)"'], ['', ' ONLOAD="alert(1)"'], ['', '\nonload="alert(1)"'], ['', '\tonLoad = "alert(1)"'],
-      ['<rect width="1" height="1" onclick="x()"/>', ''], ['<rect/onmouseover="x()"/>', ''], ['<image href="a.png" onerror=\'x()\'/>', ''],
-      ['<a xlink:onclick="x()">a</a>', ''], ['<animate onbegin="x()"/>', ''],
-      ['<set attributeName="onmouseover" to="alert(1)"/>', ''],
-    ] as const)
-      expect(findUnsafeSvg(svg(inner, attrs)), inner + attrs).toMatch(/事件/)
+  it('foreignObject、iframe srcdoc、XHTML／MathML 命名空間、非 SVG 根元素都擋', () => {
+    bad(svg('<foreignObject><div>x</div></foreignObject>'), /foreignObject/)
+    bad(svg('<é:foreignObject xmlns:é="http://www.w3.org/2000/svg"/>'), /foreignObject/)
+    bad(svg('<iframe xmlns="http://www.w3.org/1999/xhtml" srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"/>'), /<iframe>.*xhtml/)
+    bad(svg('<div xmlns="http://www.w3.org/1999/xhtml"/>'), /<div>/)
+    bad(svg('<math xmlns="http://www.w3.org/1998/Math/MathML"/>'), /<math>/)
+    bad(svg('<x:foo xmlns:x="urn:unknown"/>'), /x:foo/)
+    bad('<html xmlns="http://www.w3.org/1999/xhtml"><svg xmlns="http://www.w3.org/2000/svg"/></html>', /根元素/)
+    bad('<svg><rect/></svg>', /根元素/) // 沒宣告 SVG 命名空間
   })
-  it('javascript: 網址：href、xlink:href、大小寫、中間夾空白或換行、實體編碼的變形都擋', () => {
-    for (const inner of [
-      '<a href="javascript:alert(1)">x</a>', '<a xlink:href="JavaScript:alert(1)">x</a>', '<a href=" java\nscript:alert(1)">x</a>',
-      '<a href="java\tscript:alert(1)">x</a>', '<a href="&#106;avascript:alert(1)">x</a>', '<a href="&#x6A;&#x61;vascript&#58;alert(1)">x</a>',
-      '<a href="&#0000106;avascript:alert(1)">x</a>', '<a href="javascript&colon;alert(1)">x</a>', '<a href="jav&#x09;ascript:alert(1)">x</a>',
-      '<animate attributeName="href" values="javascript:alert(1)"/>', '<a href="javascript&#x3A;x">x</a>',
-    ])
-      expect(findUnsafeSvg(svg(inner)), inner).toMatch(/javascript/)
+  it('動畫元素（可以把 href 改成 javascript:）、a、feImage 都擋', () => {
+    bad(svg('<animate attributeName="href" values="javascript:alert(1)"/>'), /<animate>/)
+    bad(svg('<set attributeName="xlink:href" to="javascript:alert(1)"/>'), /<set>/)
+    bad(svg('<set attributeName="onmouseover" to="alert(1)"/>'), /<set>/)
+    bad(svg('<animateTransform attributeName="transform" type="rotate"/>'), /animateTransform/)
+    bad(svg('<a href="#x"><rect/></a>'), /<a>/)
+    bad(svg('<filter><feImage href="#x"/></filter>'), /feImage/)
   })
-  it('<foreignObject>：大小寫與前綴都擋', () => {
-    for (const inner of ['<foreignObject><div>x</div></foreignObject>', '<FOREIGNOBJECT/>', '<svg:foreignObject/>'])
-      expect(findUnsafeSvg(svg(inner)), inner).toMatch(/foreignObject/)
+  it('on* 事件屬性：大小寫、屬性前換行或 tab、等號旁空白、任何元素', () => {
+    bad(svg('', ' onload="alert(1)"'), /onload.*事件/)
+    bad(svg('', ' ONLOAD="alert(1)"'), /ONLOAD/)
+    bad(svg('', '\nonload="alert(1)"'), /onload/)
+    bad(svg('', '\tonLoad = "alert(1)"'), /onLoad/)
+    bad(svg('<rect width="1" height="1" onclick="x()"/>'), /<rect> 的 onclick/)
+    bad(svg("<image href=\"#a\" onerror='x()'/>"), /onerror/)
+    bad(svg('<rect svg:onclick="x()" xmlns:svg="http://www.w3.org/2000/svg"/>'), /onclick/)
   })
-  it('DTD 自訂實體（可用來把 javascript: 藏起來）也擋', () => {
-    const doc = Buffer.from('<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY j "javascript:">]><svg xmlns="http://www.w3.org/2000/svg"><a href="&j;alert(1)">x</a></svg>')
-    expect(findUnsafeSvg(doc)).toMatch(/實體/)
+  it('href／xlink:href 只能是同檔 #id：外部網址、javascript:（含實體編碼、夾空白）、data:image/svg+xml 都擋', () => {
+    for (const v of ['https://evil.example/x.svg#a', 'javascript:alert(1)', '&#106;avascript:alert(1)', '&#x6A;&#x61;vascript&#58;alert(1)', ' java&#x0A;script:alert(1)', 'JavaScript:alert(1)', 'x.svg#a', '//evil/x'])
+      bad(svg(`<use href="${v}"/>`), /href/)
+    bad(svg('<use xlink:href="https://evil.example/s.svg#a"/>'), /xlink:href/)
+    bad(svg('<use foo:href="javascript:alert(1)" xmlns:foo="http://www.w3.org/1999/xlink"/>'), /foo:href/) // 用別的前綴綁 xlink
+    bad(svg('<image href="data:image/svg+xml;base64,PHN2Zz4="/>'), /image/)
+    bad(svg('<image href="https://evil.example/a.png"/>'), /image/)
+    bad(svg('<rect href="data:image/png;base64,AAAA"/>'), /rect/) // data URI 只有 <image> 可以
+    expect(findUnsafeSvg(svg('<image href="data:image/jpeg;base64,/9j/4AAQ"/>'))).toBeNull()
+  })
+  it('style 屬性與 <style>：url() 指向外部、@import、expression、javascript:、CSS 跳脫都擋', () => {
+    bad(svg('<rect style="fill:url(https://evil.example/a.svg#p)"/>'), /style.*url\(\)/)
+    bad(svg('<rect fill="url(http://evil.example/p.svg#a)"/>'), /fill.*url\(\)/)
+    bad(svg('<rect style="background:url(&quot;//evil/x&quot;)"/>'), /url\(\)/)
+    bad(svg('<style>@import url(#a);</style>'), /@import/)
+    bad(svg('<style>rect { fill: url("https://evil.example/x") }</style>'), /<style>.*url\(\)/)
+    bad(svg('<style><![CDATA[ rect { background: url(//evil) } ]]></style>'), /url\(\)/)
+    bad(svg('<rect style="width:expression(alert(1))"/>'), /expression/)
+    bad(svg('<rect style="x:javascript:alert(1)"/>'), /javascript/)
+    bad(svg('<rect style="fill:u\\72l(https://evil)"/>'), /跳脫/)
+    bad(svg('<rect style="fill:url(https://evil"/>'), /url\(\)/)
+    expect(findUnsafeSvg(svg('<rect style="fill:url(#g);clip-path:url( \'#c\' )"/>'))).toBeNull()
+  })
+  it('DOCTYPE／ENTITY、xml-stylesheet 等 processing instruction、非 UTF-8 編碼、不是合法 XML 都擋', () => {
+    bad('<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY j "javascript:">]><svg xmlns="http://www.w3.org/2000/svg"><use href="&j;x"/></svg>', /DOCTYPE/)
+    bad('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg xmlns="http://www.w3.org/2000/svg"/>', /DOCTYPE/)
+    bad('<?xml-stylesheet type="text/xsl" href="a.svg"?><svg xmlns="http://www.w3.org/2000/svg"/>', /xml-stylesheet/)
+    bad(svg('<?foo bar?>'), /foo/)
+    bad('<?xml version="1.0" encoding="ISO-8859-1"?><svg xmlns="http://www.w3.org/2000/svg"/>', /編碼/)
+    bad(Buffer.concat([Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><title>'), Buffer.from([0xe9]), Buffer.from('</title></svg>')]), /UTF-8/)
+    bad(svg('<rect>'), /不是合法的 XML/)
+    bad(svg('<x:rect/>'), /不是合法的 XML/) // 未宣告的前綴
+    bad(svg('<rect/onmouseover="x()"/>'), /不是合法的 XML/)
+  })
+  it('不在允許清單的屬性與 xml／xlink 命名空間的其他屬性都擋；其他命名空間的屬性忽略', () => {
+    bad(svg('<rect cursor="url(https://evil/c.cur)"/>'), /cursor/)
+    bad(svg('<rect xlink:actuate="onLoad"/>'), /xlink:actuate/)
+    bad(svg('<rect xml:base="https://evil/"/>'), /xml:base/)
+    expect(findUnsafeSvg(svg('<rect data-name="底圖" aria-hidden="true" foo:bar="javascript:x" xmlns:foo="urn:editor" xml:space="preserve"/>'))).toBeNull()
   })
   it('上傳區：含 script 的 SVG → 400，中文說明原因，不存檔', async () => {
     const bad = svg('<script>alert(1)</script>')
@@ -226,7 +338,7 @@ describe('SVG 安全檢查（擋含 script 的 SVG）', () => {
       stubNitroGlobals({})
     }
     expect(made[0]!.message).toContain('logo.svg')
-    expect(made[0]!.message).toMatch(/<script>.*不接受/)
+    expect(made[0]!.message).toMatch(/<script>.*PNG/)
     expect(drops.rows).toHaveLength(0)
     expect(await readdir(dir)).toHaveLength(0)
     // 一般 SVG 可以
@@ -241,6 +353,9 @@ describe('SVG 安全檢查（擋含 script 的 SVG）', () => {
     expect(e).toBeInstanceOf(ToolError)
     expect(e).toMatchObject({ code: 'UNSAFE_SVG' })
     expect(e.message).toContain('foreignObject')
+    // 呼叫端把 contentType 標錯也一樣會檢查（uploadToDcsn 自己 sniff）
+    const e2 = await uploadToDcsn(session, { filename: 'a.png', contentType: 'image/png', data: svg('<script>alert(1)</script>') }).catch(x => x)
+    expect(e2).toMatchObject({ code: 'UNSAFE_SVG' })
     expect(fake.calls.filter(c => c.path === '/dcsn/media/upload')).toHaveLength(0)
   })
 })
