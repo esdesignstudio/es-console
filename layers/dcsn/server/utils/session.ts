@@ -86,12 +86,12 @@ export class DcsnSession {
 
 const sessions = new Map<string, DcsnSession>()
 
-export function getSession(cred: SiteCredentials, key: string): DcsnSession {
+export function getDcsnSession(cred: SiteCredentials, key: string): DcsnSession {
   let s = sessions.get(cred.siteId)
   if (!s) { s = new DcsnSession(cred, key); sessions.set(cred.siteId, s) }
   return s
 }
 
-export function dropSession(siteId: string): void {
+export function dropDcsnSession(siteId: string): void {
   sessions.delete(siteId)
 }

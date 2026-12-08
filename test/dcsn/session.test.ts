@@ -2,7 +2,7 @@ process.env.TOOLS_ALLOW_PRIVATE = '1'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { dcsnRequest } from '../../layers/dcsn/server/utils/http'
 import { encryptSecret } from '../../layers/dcsn/server/utils/secret'
-import { DcsnAuthError, DcsnSession, dropSession, getSession, type SiteCredentials } from '../../layers/dcsn/server/utils/session'
+import { DcsnAuthError, DcsnSession, dropDcsnSession, getDcsnSession, type SiteCredentials } from '../../layers/dcsn/server/utils/session'
 import { startFakeDcsn, type FakeDcsn } from './fakeDcsn'
 
 const KEY = 'k'.repeat(32)
@@ -118,12 +118,12 @@ describe('DcsnSession', () => {
   })
 })
 
-describe('getSession / dropSession', () => {
+describe('getDcsnSession / dropDcsnSession', () => {
   it('同 siteId 共用同一個實例，drop 後重建', () => {
-    const a = getSession(cred({ siteId: 'shared' }), KEY)
-    expect(getSession(cred({ siteId: 'shared' }), KEY)).toBe(a)
-    expect(getSession(cred({ siteId: 'other' }), KEY)).not.toBe(a)
-    dropSession('shared')
-    expect(getSession(cred({ siteId: 'shared' }), KEY)).not.toBe(a)
+    const a = getDcsnSession(cred({ siteId: 'shared' }), KEY)
+    expect(getDcsnSession(cred({ siteId: 'shared' }), KEY)).toBe(a)
+    expect(getDcsnSession(cred({ siteId: 'other' }), KEY)).not.toBe(a)
+    dropDcsnSession('shared')
+    expect(getDcsnSession(cred({ siteId: 'shared' }), KEY)).not.toBe(a)
   })
 })
