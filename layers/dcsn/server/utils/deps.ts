@@ -10,14 +10,17 @@ import OauthClient from '../models/OauthClient'
 import OauthRequest from '../models/OauthRequest'
 import OauthCode from '../models/OauthCode'
 import OauthToken from '../models/OauthToken'
+import DraftMark from '../models/DraftMark'
+import ContentSnapshot from '../models/ContentSnapshot'
+import type { DraftMarkDoc, DraftMarkRepo, SnapshotDoc, SnapshotRepo } from './content'
 import type { AuthzAudit } from './oauth/authorize'
 import type { ClientDoc } from './oauth/clients'
 import type { CodeDoc, OauthRepo, RequestDoc, TokenDoc } from './oauth/token'
 import { dcsnSecretKey } from './secret'
 import { verifyLoginWith, type SiteDoc, type SiteInsert, type SiteRepo, type SitesDeps } from './sites'
 
-/** 目前只有站台；之後的 OAuth、快照、計畫等 service 依賴加在這裡。 */
-export type DcsnDeps = SitesDeps
+/** 站台依賴，加上內容寫入用的草稿標記與快照儲存層；之後的計畫等 service 依賴加在這裡。 */
+export type DcsnDeps = SitesDeps & { marks: DraftMarkRepo, snapshots: SnapshotRepo }
 
 function toDoc(r: any): SiteDoc {
   return {
@@ -63,10 +66,64 @@ export function mongoSiteRepo(): SiteRepo {
   }
 }
 
+const markFilter = (k: { siteId: string, kind: string, id: string, itemId?: string, lang: string }) =>
+  ({ siteId: k.siteId, kind: k.kind, contentId: k.id, itemId: k.itemId ?? '', lang: k.lang })
+
+const markOf = (r: any): DraftMarkDoc => ({
+  id: String(r._id), siteId: r.siteId, kind: r.kind, contentId: r.contentId, itemId: r.itemId ?? '', lang: r.lang,
+  version: r.version, hash: r.hash, sub: r.sub, updatedAt: r.updatedAt,
+})
+
+export function mongoDraftMarkRepo(): DraftMarkRepo {
+  return {
+    async find(key) {
+      await connectDb()
+      const r = await DraftMark.findOne(markFilter(key)).lean()
+      return r ? markOf(r) : null
+    },
+    async upsert(key, value) {
+      await connectDb()
+      await DraftMark.updateOne(markFilter(key), { $set: value }, { upsert: true })
+    },
+    async remove(key) {
+      await connectDb()
+      await DraftMark.deleteOne(markFilter(key))
+    },
+  }
+}
+
+const snapshotOf = (r: any): SnapshotDoc => ({
+  id: String(r._id), siteId: r.siteId, kind: r.kind, contentId: r.contentId, itemId: r.itemId ?? '', lang: r.lang,
+  action: r.action, before: r.before ?? null, actor: { sub: r.actor?.sub ?? '', name: r.actor?.name ?? '' },
+  afterVersion: r.afterVersion ?? null, createdAt: r.createdAt,
+})
+
+export function mongoSnapshotRepo(): SnapshotRepo {
+  return {
+    async insert(doc) {
+      await connectDb()
+      return snapshotOf((await ContentSnapshot.create(doc)).toObject())
+    },
+    async setAfterVersion(id, version) {
+      if (!mongoose.isValidObjectId(id)) return
+      await connectDb()
+      await ContentSnapshot.updateOne({ _id: id }, { $set: { afterVersion: version } })
+    },
+    async findById(id) {
+      if (!mongoose.isValidObjectId(id)) return null
+      await connectDb()
+      const r = await ContentSnapshot.findById(id).lean()
+      return r ? snapshotOf(r) : null
+    },
+  }
+}
+
 export function dcsnDepsOf(event: H3Event, user: ConsoleUser): DcsnDeps {
   const key = dcsnSecretKey()
   return {
     repo: mongoSiteRepo(),
+    marks: mongoDraftMarkRepo(),
+    snapshots: mongoSnapshotRepo(),
     audit: recordAudit,
     ensureAuditStore,
     actor: { sub: user.sub, name: user.name },

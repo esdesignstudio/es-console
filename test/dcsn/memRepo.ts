@@ -1,6 +1,7 @@
 // 測試用的記憶體 repo：給 dcsn 各 service 的測試共用（站台、OAuth、快照、計畫……）。
 import type { SiteDoc, SiteRepo } from '../../layers/dcsn/server/utils/sites'
 import type { ClientDoc } from '../../layers/dcsn/server/utils/oauth/clients'
+import type { DraftKey, DraftMarkDoc, DraftMarkRepo, SnapshotDoc, SnapshotRepo } from '../../layers/dcsn/server/utils/content'
 import type { CodeDoc, OauthRepo, RequestDoc, TokenDoc } from '../../layers/dcsn/server/utils/oauth/token'
 
 export interface MemRepo<T extends { id: string }> {
@@ -101,5 +102,35 @@ export function memOauthRepo(opts: { insertDelay?: boolean } = {}): OauthRepo & 
       },
       listBySub: async sub => tokens.filter(t => t.sub === sub && t.revokedAt === null),
     },
+  }
+}
+
+const sameKey = (r: { siteId: string, kind: string, contentId: string, itemId: string, lang: string }, k: DraftKey) =>
+  r.siteId === k.siteId && r.kind === k.kind && r.contentId === k.id && r.itemId === (k.itemId ?? '') && r.lang === k.lang
+
+export function memDraftMarkRepo(): DraftMarkRepo & { rows: DraftMarkDoc[] } {
+  const m = createMemRepo<DraftMarkDoc>('mark')
+  return {
+    rows: m.rows,
+    find: async key => m.find(r => sameKey(r, key)),
+    upsert: async (key, value) => {
+      const cur = m.find(r => sameKey(r, key))
+      if (cur) m.update(cur.id, { ...value, updatedAt: new Date() })
+      else m.insert({ siteId: key.siteId, kind: key.kind, contentId: key.id, itemId: key.itemId ?? '', lang: key.lang, ...value, updatedAt: new Date() })
+    },
+    remove: async (key) => {
+      const cur = m.find(r => sameKey(r, key))
+      if (cur) m.remove(cur.id)
+    },
+  }
+}
+
+export function memSnapshotRepo(): SnapshotRepo & { rows: SnapshotDoc[] } {
+  const m = createMemRepo<SnapshotDoc>('snap')
+  return {
+    rows: m.rows,
+    insert: async doc => m.insert({ ...doc, afterVersion: null, createdAt: new Date() }),
+    setAfterVersion: async (id, version) => { m.update(id, { afterVersion: version }) },
+    findById: async id => m.find(r => r.id === id),
   }
 }

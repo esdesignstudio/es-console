@@ -4,12 +4,14 @@ import { z } from 'zod'
 import type { McpContext } from './context'
 import { SERVER_INSTRUCTIONS, SPLIT_PROMPT, UPLOAD_PROMPT } from './instructions'
 import { registerReadTools } from './tools/read'
+import { registerWriteTools } from './tools/write'
 
 const userText = (text: string) => ({ messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }] })
 
 export function buildMcpServer(ctx: McpContext): McpServer {
   const server = new McpServer({ name: 'es-console-dcsn', version: '1.0.0' }, { instructions: SERVER_INSTRUCTIONS })
   registerReadTools(server, ctx)
+  registerWriteTools(server, ctx)
 
   server.registerPrompt('upload-content', {
     title: '上稿',

@@ -151,7 +151,76 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
     }),
     'GET /dcsn/category/:categoryId/:type/tree': authed((_r, ctx) => ctx.send(200, state.categories)),
   }
-  const routes = Object.entries({ ...builtin, ...reads, ...(opts.routes ?? {}) }).map(([k, h]) => ({ ...compile(k), h }))
+  // 寫入類 API（Task 9）。形狀依 ~/.claude/skills/dcsn-cms-upload/endpoints.md：
+  //  - single：POST /dcsn/single/{id}?lang 存草稿、POST /dcsn/review/single/{id}?lang 發布（body 同存草稿）。
+  //  - collection：POST .../create 只建空殼（body 要帶含 default.slug 的 article，否則 400；slug 撞到既有條目被拒），
+  //    POST .../{itemId} 寫內容，POST /dcsn/review/collection/{id}/{itemId} 發布。
+  //  - version 不符回 409；state.conflictOnce 設為 n 時，接下來 n 次寫入先把 version +1（模擬別人剛存過）再回 409。
+  //  - state.relationMode：'translation_id'（新版，預設）帶 language_relation 會 400；'language_relation'（舊版）要求 language_relation 是 map。
+  //  - 每次 create 的起訖時間記在 state.createLog，測試用來確認沒有並行。
+  const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+  const defaultFields = (article: unknown): unknown[] => {
+    const blocks = Array.isArray(article) ? article : (article as { blocks?: unknown[] } | null)?.blocks
+    const block = (Array.isArray(blocks) ? blocks : []).find(b => (b as { key?: string })?.key === 'default') as { fields?: unknown[] } | undefined
+    return block?.fields ?? []
+  }
+  const slugOf = (article: unknown): string => {
+    const f = defaultFields(article).find(x => (x as { key?: string }).key === 'slug') as { value?: unknown } | undefined
+    return typeof f?.value === 'string' ? f.value : ''
+  }
+  const relationError = (body: Record<string, unknown>): string | null => {
+    if (state.relationMode === 'language_relation') {
+      const r = body.language_relation
+      return r && typeof r === 'object' && !Array.isArray(r) ? null : 'language_relation data is not a map'
+    }
+    return 'language_relation' in body ? 'language_relation is no longer supported; use translation_id' : null
+  }
+  type Stored = { id?: string, version: number, article?: unknown, aside?: unknown, blocks?: unknown, draft?: unknown, [k: string]: unknown }
+  const save = (item: Stored | undefined, req: FakeReq, ctx: FakeCtx, review: boolean): FakeRes => {
+    if (!item) return ctx.send(404, { error: 'not_found' })
+    const body = (req.body ?? {}) as Record<string, unknown>
+    if (typeof state.conflictOnce === 'number' && state.conflictOnce > 0) {
+      state.conflictOnce -= 1
+      item.version += 1
+      return ctx.send(409, { error: 'version_conflict' })
+    }
+    if (body.version !== item.version) return ctx.send(409, { error: 'version_conflict' })
+    const bad = relationError(body)
+    if (bad) return ctx.send(400, { error: bad })
+    const content = { article: body.article, aside: body.aside, ...(body.blocks !== undefined ? { blocks: body.blocks } : {}) }
+    if (review) {
+      Object.assign(item, content)
+      item.draft = null
+    } else {
+      item.draft = { ...content, updated_at: new Date(ctx.now()).toISOString() }
+    }
+    item.version += 1
+    return review ? { status: 200, text: 'reviewed successfully!' } : ctx.send(200, { message: 'ok' })
+  }
+  const single = (req: FakeReq) => state.singles[`${req.params.id}/${req.query.lang ?? ''}`] as Stored | undefined
+  const collItem = (req: FakeReq) => (state.collections[req.params.id!] ?? []).find(i => (i as Stored).id === req.params.itemId) as Stored | undefined
+  const writes: Record<string, FakeHandler> = {
+    'POST /dcsn/collection/:id/create': authed(async (req, ctx) => {
+      const all = state.collections[req.params.id!]
+      if (!all) return ctx.send(404, { error: 'not_found' })
+      const start = ctx.now()
+      await sleep(Number(state.createDelayMs ?? 0))
+      ;(state.createLog as { start: number, end: number }[] | undefined ?? (state.createLog = [])).push({ start, end: Date.now() })
+      if (req.body === undefined) return ctx.send(400, { error: 'EOF' })
+      const slug = slugOf((req.body as { article?: unknown }).article)
+      if (!slug) return ctx.send(400, { error: 'slug is required' })
+      const summarySlug = (i: unknown) => slugOf((i as Stored).article) || String((i as { slug?: string }).slug ?? '')
+      if (all.some(i => summarySlug(i) === slug)) return ctx.send(400, { error: 'slug_exists' })
+      const id = `c${all.length + 1}`
+      all.push({ id, version: 0, language: req.query.lang, translation_id: `tr-${id}`, language_relation: null, article: { blocks: [] }, aside: [], draft: null, slug } as Stored)
+      return ctx.send(200, { id, lang: req.query.lang })
+    }),
+    'POST /dcsn/collection/:id/:itemId': authed((req, ctx) => save(collItem(req), req, ctx, false)),
+    'POST /dcsn/single/:id': authed((req, ctx) => save(single(req), req, ctx, false)),
+    'POST /dcsn/review/single/:id': authed((req, ctx) => save(single(req), req, ctx, true)),
+    'POST /dcsn/review/collection/:id/:itemId': authed((req, ctx) => save(collItem(req), req, ctx, true)),
+  }
+  const routes = Object.entries({ ...builtin, ...reads, ...writes, ...(opts.routes ?? {}) }).map(([k, h]) => ({ ...compile(k), h }))
 
   const server = createServer(async (rq: IncomingMessage, rs: ServerResponse) => {
     const chunks: Buffer[] = []

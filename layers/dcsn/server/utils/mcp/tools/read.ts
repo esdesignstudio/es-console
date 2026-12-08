@@ -36,7 +36,7 @@ async function languagesOf(session: DcsnSession): Promise<{ defaultLanguage: str
   return { defaultLanguage: String(o.defaultLanguage ?? ''), list }
 }
 
-async function assertLang(session: DcsnSession, lang: string): Promise<void> {
+export async function assertLang(session: DcsnSession, lang: string): Promise<void> {
   const { list } = await languagesOf(session)
   if (!list.some(l => l.value === lang)) {
     throw new ToolError(`語系「${lang.slice(0, 20)}」不在這個站台的語系清單裡。可用的語系：${list.map(l => l.value).join('、') || '（沒有）'}。`)
@@ -75,7 +75,7 @@ function defaultField(article: unknown, field: 'title' | 'slug'): unknown {
   return isObj(f) ? f.value : undefined
 }
 
-function summaryOf(it: unknown) {
+export function summaryOf(it: unknown) {
   const o = isObj(it) ? it : {}
   const def = isObj(o.default) ? o.default : {}
   const title = nameOf(defaultField(o.article, 'title')) || nameOf(o.title ?? o.name ?? def.title)

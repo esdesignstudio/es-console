@@ -84,15 +84,9 @@ export async function runTool(fn: () => Promise<unknown>): Promise<CallToolResul
   }
 }
 
-/** 對臘腸狗後端的呼叫：非 2xx 轉成 ToolError（只帶狀態與簡短錯誤碼，不帶回應內容）。 */
-export async function cmsCall(
-  session: DcsnSession,
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
-  path: string,
-  opts: Parameters<DcsnSession['call']>[2] = {},
-): Promise<DcsnResponse> {
-  const res = await session.call(method, path, opts)
-  if (res.status >= 200 && res.status < 300) return res
+/** 非 2xx 的回應轉成 ToolError（只帶狀態與簡短錯誤碼，不帶回應內容）。 */
+export function assertCmsOk(res: DcsnResponse): void {
+  if (res.status >= 200 && res.status < 300) return
   const code = (res.json as { error?: unknown } | null)?.error
   const short = typeof code === 'string' && /^[\w.\-]{1,60}$/.test(code) ? `（${code}）` : ''
   if (res.status === 404) throw new ToolError(`臘腸狗後台找不到這個項目${short}，請確認代號、語系是否正確。`)
@@ -100,4 +94,20 @@ export async function cmsCall(
   if (res.status === 409) throw new ToolError(`內容已被更新（版本衝突）${short}，請重新讀取後再試。`)
   if (res.status >= 500) throw new ToolError(`臘腸狗後台發生錯誤（HTTP ${res.status}）${short}，請稍後再試。`)
   throw new ToolError(`臘腸狗後台拒絕了這個請求（HTTP ${res.status}）${short}。`)
+}
+
+/**
+ * 對臘腸狗後端的呼叫：非 2xx 轉成 ToolError。
+ * allow 列出呼叫端要自己處理的狀態碼（例如寫入時的 409、400），這些狀態直接回傳不丟錯。
+ */
+export async function cmsCall(
+  session: DcsnSession,
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  opts: Parameters<DcsnSession['call']>[2] = {},
+  allow: readonly number[] = [],
+): Promise<DcsnResponse> {
+  const res = await session.call(method, path, opts)
+  if (!allow.includes(res.status)) assertCmsOk(res)
+  return res
 }
