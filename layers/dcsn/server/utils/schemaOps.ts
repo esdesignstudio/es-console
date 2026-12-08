@@ -219,7 +219,11 @@ function compareFlexible(bflex: unknown, aflex: unknown, where: string, out: str
     if (na.key !== nb.key) out.push(`${nwhere}的 key 被改了（${nb.key ?? '（無）'} → ${na.key ?? '（無）'}）`)
     if (Array.isArray(nb.fields)) compareFields(nb.fields, na.fields, nwhere, out)
   }  // 每個 key 的實例數不能減少（id 配上但 key 被改掉也算減少）。
-  const count = (list: Obj[]) => list.reduce((m, x) => m.set(x.key, (m.get(x.key) ?? 0) + 1), new Map<unknown, number>())
+  const count = (list: Obj[]) => {
+    const m = new Map<unknown, number>()
+    for (const x of list) m.set(x.key, (m.get(x.key) ?? 0) + 1)
+    return m
+  }
   const ca = count(an)
   for (const [key, n] of count(bn)) {
     const m = ca.get(key) ?? 0
