@@ -7,6 +7,12 @@ import type { ClientRepo } from './clients'
 export const ACCESS_TTL_S = 3600
 export const REFRESH_TTL_MS = 30 * 24 * 3600_000
 export const CODE_TTL_MS = 10 * 60_000
+/**
+ * 一次同意（grant）的絕對壽命：從第一次用授權碼換到 token 起算 90 天（授權碼只活 10 分鐘，等同從授權起算）。
+ * refresh 換發不延長；到期後 refresh 一律 invalid_grant，要回公司網路重新授權。
+ * 這樣離職或停用的 PM 就算還留著連接器，最多 90 天也會斷（另外 admin 可在「所有連線」立即撤銷）。
+ */
+export const GRANT_MAX_AGE_MS = 90 * 24 * 3600_000
 
 export interface CodeDoc {
   id: string
@@ -31,6 +37,8 @@ export interface TokenDoc {
   sub: string
   name: string
   expiresAt: Date
+  /** 整條連線（grant）的到期時間，同一個 grantId 的 token 都一樣；token 本身的 expiresAt 不會超過它。舊資料可能沒有（null）。 */
+  grantExpiresAt: Date | null
   rotatedAt: Date | null
   revokedAt: Date | null
   lastUsedAt: Date | null
@@ -64,7 +72,7 @@ export interface CodeRepo {
 }
 
 export interface TokenRepo {
-  insert(doc: Omit<TokenDoc, 'id' | 'createdAt' | 'rotatedAt' | 'revokedAt' | 'lastUsedAt'>): Promise<TokenDoc>
+  insert(doc: Omit<TokenDoc, 'id' | 'createdAt' | 'rotatedAt' | 'revokedAt' | 'lastUsedAt' | 'grantExpiresAt'> & { grantExpiresAt: Date }): Promise<TokenDoc>
   findByHash(hash: string): Promise<TokenDoc | null>
   /** 原子輪替：只有尚未輪替、未撤銷、未過期的 refresh token 會被標記 rotatedAt 並回傳；已輪替過回 null。 */
   markRotated(hash: string, now: Date): Promise<TokenDoc | null>
@@ -73,6 +81,10 @@ export interface TokenRepo {
   touch(hash: string, now: Date): Promise<void>
   /** 某人名下尚未撤銷的 token（含已過期的，由呼叫端判斷）。 */
   listBySub(sub: string): Promise<TokenDoc[]>
+  /** 所有人尚未撤銷、還沒過期的 token（admin「所有連線」用）。 */
+  listLive(now: Date): Promise<TokenDoc[]>
+  /** 某個 grant 底下尚未撤銷的 token。 */
+  listLiveByGrant(grantId: string): Promise<TokenDoc[]>
 }
 
 export interface OauthRepo { clients: ClientRepo, requests: RequestRepo, codes: CodeRepo, tokens: TokenRepo }
@@ -126,13 +138,20 @@ export function pkceMatches(verifier: string, challenge: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-async function issue(repo: OauthRepo, base: { grantId: string, clientId: string, sub: string, name: string }, now: Date): Promise<TokenResponse> {
+type GrantBase = { grantId: string, clientId: string, sub: string, name: string, grantExpiresAt: Date }
+
+async function issue(repo: OauthRepo, base: GrantBase, now: Date): Promise<TokenResponse> {
   const access = newOpaqueToken('dat')
   const refresh = newOpaqueToken('drt')
-  await repo.tokens.insert({ ...base, hash: hashToken(access), kind: 'access', expiresAt: new Date(now.getTime() + ACCESS_TTL_S * 1000) })
-  await repo.tokens.insert({ ...base, hash: hashToken(refresh), kind: 'refresh', expiresAt: new Date(now.getTime() + REFRESH_TTL_MS) })
-  return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_S, refresh_token: refresh }
+  const cap = base.grantExpiresAt.getTime()
+  const accessExp = Math.min(now.getTime() + ACCESS_TTL_S * 1000, cap)
+  await repo.tokens.insert({ ...base, hash: hashToken(access), kind: 'access', expiresAt: new Date(accessExp) })
+  await repo.tokens.insert({ ...base, hash: hashToken(refresh), kind: 'refresh', expiresAt: new Date(Math.min(now.getTime() + REFRESH_TTL_MS, cap)) })
+  return { access_token: access, token_type: 'Bearer', expires_in: Math.max(1, Math.floor((accessExp - now.getTime()) / 1000)), refresh_token: refresh }
 }
+
+/** 舊 token 沒記 grant 到期日時，保守地從這個 token 的建立時間起算。 */
+const grantExpiryOf = (t: TokenDoc): Date => t.grantExpiresAt ?? new Date(t.createdAt.getTime() + GRANT_MAX_AGE_MS)
 
 async function fromCode(repo: OauthRepo, form: TokenForm, now: Date, origin: string): Promise<TokenResponse | OAuthError> {
   const { code, client_id: clientId, redirect_uri: redirectUri, code_verifier: verifier, resource } = form
@@ -147,7 +166,7 @@ async function fromCode(repo: OauthRepo, form: TokenForm, now: Date, origin: str
   if (resource !== undefined && resource !== '' && (resource !== `${origin}/mcp` || (doc.resource && doc.resource !== resource))) {
     return err('invalid_target', 'resource 不正確')
   }
-  return issue(repo, { grantId: doc.grantId, clientId: doc.clientId, sub: doc.sub, name: doc.name }, now)
+  return issue(repo, { grantId: doc.grantId, clientId: doc.clientId, sub: doc.sub, name: doc.name, grantExpiresAt: new Date(now.getTime() + GRANT_MAX_AGE_MS) }, now)
 }
 
 async function fromRefresh(repo: OauthRepo, form: TokenForm, now: Date): Promise<TokenResponse | OAuthError> {
@@ -158,13 +177,15 @@ async function fromRefresh(repo: OauthRepo, form: TokenForm, now: Date): Promise
   const cur = await repo.tokens.findByHash(hash)
   if (!cur || cur.kind !== 'refresh' || cur.clientId !== clientId) return bad
   if (cur.revokedAt || cur.expiresAt <= now) return bad
+  const grantExpiresAt = grantExpiryOf(cur)
+  if (grantExpiresAt <= now) return err('invalid_grant', '這個連線已超過 90 天，請重新授權')
   const taken = await repo.tokens.markRotated(hash, now)
   if (!taken) {
     // 已輪替過（或剛被撤銷）的 refresh token 又被拿來用：可能外洩，整條連線撤銷。
     await repo.tokens.revokeGrant(cur.grantId, now)
     return bad
   }
-  const out = await issue(repo, { grantId: cur.grantId, clientId: cur.clientId, sub: cur.sub, name: cur.name }, now)
+  const out = await issue(repo, { grantId: cur.grantId, clientId: cur.clientId, sub: cur.sub, name: cur.name, grantExpiresAt }, now)
   // 並行的重用偵測可能在我們寫入新 token 的空檔撤銷整條連線，漏掉剛發的 token。
   // 寫完後重讀舊 refresh token：若已被撤銷，就把這次發的也撤銷並拒絕。
   const after = await repo.tokens.findByHash(hash)

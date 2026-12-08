@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { startAuthorize, consent, getRequestView, listConnections, revokeConnection } from '../../layers/dcsn/server/utils/oauth/authorize'
+import { startAuthorize, consent, getRequestView, listAllConnections, listConnections, revokeAnyConnection, revokeConnection } from '../../layers/dcsn/server/utils/oauth/authorize'
 import { verifyBearer } from '../../layers/dcsn/server/utils/oauth/bearer'
 import { registerClient } from '../../layers/dcsn/server/utils/oauth/clients'
-import { exchangeToken, type TokenResponse } from '../../layers/dcsn/server/utils/oauth/token'
+import { exchangeToken, GRANT_MAX_AGE_MS, type TokenResponse } from '../../layers/dcsn/server/utils/oauth/token'
 import type { AuditInput } from '../../server/utils/audit'
 import { memOauthRepo } from './memRepo'
 
@@ -38,6 +38,16 @@ describe('startAuthorize', () => {
     await expect(start({ redirect_uri: undefined, client_id: 'nope' })).rejects.toMatchObject({ statusCode: 400 })
     await expect(start({ client_id: 'nope' })).rejects.toMatchObject({ statusCode: 400 })
     await expect(start({ client_id: ['a', 'b'] })).rejects.toMatchObject({ statusCode: 400 })
+  })
+  it('已註冊的用戶端（白名單上線前註冊的）回呼主機不在白名單 → 授權時 400、不轉址、不存請求', async () => {
+    const repo = memOauthRepo()
+    const c = await repo.clients.insert({ clientId: 'old', clientName: 'Claude', redirectUris: ['https://attacker.example/cb'] })
+    await expect(startAuthorize(repo, {
+      client_id: c.clientId, redirect_uri: 'https://attacker.example/cb', response_type: 'code', code_challenge: CHALLENGE, code_challenge_method: 'S256',
+    }, NOW, ORIGIN)).rejects.toMatchObject({ statusCode: 400 })
+    await expect(startAuthorize(repo, { client_id: c.clientId, response_type: 'code', code_challenge: CHALLENGE, code_challenge_method: 'S256' }, NOW, ORIGIN))
+      .rejects.toMatchObject({ statusCode: 400 })
+    expect(repo.requestRows).toHaveLength(0)
   })
   it('state 太長 → invalid_request（先於其他檢查，不回 state）', async () => {
     const { start } = await setup()
@@ -195,5 +205,54 @@ describe('我的連線', () => {
     await revokeConnection(s.repo, ME, grantId, NOW, s.audit)
     expect(await verifyBearer(s.repo, `Bearer ${t.access_token}`, NOW)).toBeNull()
     expect(s.audits.slice(before)).toMatchObject([{ action: 'dcsn.oauth.revoke', result: 'ok', actor: ME }])
+  })
+})
+
+describe('所有連線（admin 用的服務層）', () => {
+  async function connect(s: Awaited<ReturnType<typeof setup>>, user = ME, at = NOW) {
+    const id = await s.reqId()
+    const { redirectTo } = await consent(s.repo, user, { req: id, approve: true }, at, s.audit)
+    const code = new URL(redirectTo).searchParams.get('code')!
+    return await exchangeToken(s.repo, { grant_type: 'authorization_code', code, client_id: s.reg.client_id, redirect_uri: REDIRECT, code_verifier: VERIFIER }, at, ORIGIN) as TokenResponse
+  }
+  const ADMIN = { sub: 'admin1', name: '管理員' }
+  it('列出所有人的有效連線：使用者名、用戶端名、建立時間、最後使用、到期日；撤銷與過期的不列', async () => {
+    const s = await setup()
+    await connect(s)
+    await connect(s, { sub: 'u2', name: 'Amy' }, later(1000))
+    const gone = await connect(s, { sub: 'u3', name: 'Bob' })
+    await revokeConnection(s.repo, { sub: 'u3', name: 'Bob' }, s.repo.tokenRows.find(t => t.sub === 'u3')!.grantId, NOW, s.audit)
+    expect(gone).toBeTruthy()
+    const list = await listAllConnections(s.repo, later(5000))
+    expect(list.map(c => c.userName).sort()).toEqual(['Amy', 'Les'])
+    expect(list.find(c => c.sub === 'u1')).toMatchObject({ userName: 'Les', clientName: 'Claude', createdAt: expect.any(String), lastUsedAt: null, expiresAt: later(GRANT_MAX_AGE_MS).toISOString() })
+    expect(JSON.stringify(list)).not.toMatch(/dat_|drt_|hash/)
+    expect(await listAllConnections(s.repo, later(GRANT_MAX_AGE_MS + 1))).toHaveLength(0)
+  })
+  it('撤銷任何人的連線：整條 grant 的 access 與 refresh 都撤銷，/mcp 驗證立即失敗、refresh 也失敗；記操作紀錄（不含 token）', async () => {
+    const s = await setup()
+    const t = await connect(s, { sub: 'u2', name: 'Amy' })
+    const grantId = s.repo.tokenRows[0]!.grantId
+    const before = s.audits.length
+    await revokeAnyConnection(s.repo, ADMIN, grantId, NOW, s.audit)
+    expect(s.repo.tokenRows.filter(x => x.grantId === grantId).every(x => x.revokedAt)).toBe(true)
+    expect(await verifyBearer(s.repo, `Bearer ${t.access_token}`, NOW)).toBeNull()
+    expect(await exchangeToken(s.repo, { grant_type: 'refresh_token', refresh_token: t.refresh_token, client_id: s.reg.client_id }, NOW, ORIGIN)).toMatchObject({ error: 'invalid_grant' })
+    const logged = s.audits.slice(before)
+    expect(logged).toMatchObject([{ action: 'dcsn.oauth.admin_revoke', result: 'ok', actor: ADMIN, module: 'dcsn' }])
+    expect(logged[0]!.target).toContain('Amy')
+    expect(JSON.stringify(logged)).not.toContain(t.access_token)
+    expect(JSON.stringify(logged)).not.toContain(t.refresh_token)
+  })
+  it('不存在或已撤銷的連線 → 404；操作紀錄不可寫 → 503 且不撤銷', async () => {
+    const s = await setup()
+    const t = await connect(s, { sub: 'u2', name: 'Amy' })
+    const grantId = s.repo.tokenRows[0]!.grantId
+    await expect(revokeAnyConnection(s.repo, ADMIN, 'nope', NOW, s.audit)).rejects.toMatchObject({ statusCode: 404 })
+    const broken = { ...s.audit, ensureAuditStore: async () => { throw new Error('down') } }
+    await expect(revokeAnyConnection(s.repo, ADMIN, grantId, NOW, broken)).rejects.toMatchObject({ statusCode: 503 })
+    expect(await verifyBearer(s.repo, `Bearer ${t.access_token}`, NOW)).not.toBeNull()
+    await revokeAnyConnection(s.repo, ADMIN, grantId, NOW, s.audit)
+    await expect(revokeAnyConnection(s.repo, ADMIN, grantId, NOW, s.audit)).rejects.toMatchObject({ statusCode: 404 })
   })
 })

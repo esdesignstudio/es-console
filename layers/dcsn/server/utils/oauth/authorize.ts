@@ -2,8 +2,9 @@
 import { randomBytes } from 'node:crypto'
 import { createError } from 'h3'
 import type { AuditInput } from '../../../../../server/utils/audit'
-import type { ConnectionView, ConsentRequestView } from '../../../shared/types'
-import { createAuthCode, newGrantId, type OauthRepo } from './token'
+import type { AdminConnectionView, ConnectionView, ConsentRequestView } from '../../../shared/types'
+import { isAllowedRedirectUri } from './clients'
+import { createAuthCode, newGrantId, type OauthRepo, type TokenDoc } from './token'
 
 export const REQUEST_TTL_MS = 10 * 60_000
 
@@ -40,6 +41,8 @@ export async function startAuthorize(repo: Pick<OauthRepo, 'clients' | 'requests
   let redirectUri = str(query.redirect_uri)
   if (redirectUri === undefined && query.redirect_uri === undefined && client.redirectUris.length === 1) redirectUri = client.redirectUris[0]
   if (!redirectUri || !client.redirectUris.includes(redirectUri)) throw noRedirect('回呼網址和註冊的不一致，請回到 AI 工具重新連線')
+  // 註冊時已驗過，這裡再驗一次：白名單上線前註冊的用戶端、或白名單之後收緊，都不會把授權碼送到白名單外
+  if (!isAllowedRedirectUri(redirectUri)) throw noRedirect('這個用戶端的回呼網址不在允許的主機清單內，無法授權。請回到 AI 工具重新連線')
 
   const state = str(query.state)
   if (query.state !== undefined && (state === undefined || state.length > 1000)) return { redirect: withParams(redirectUri, { error: 'invalid_request' }) }
@@ -93,23 +96,39 @@ export async function consent(repo: OauthRepo, user: AuthzUser, input: { req: st
 
 export type { ConnectionView }
 
-/** 本人還有效的連線：未撤銷、且還有沒過期的 token，依 grantId 分組。 */
-export async function listConnections(repo: OauthRepo, sub: string, now: Date): Promise<ConnectionView[]> {
-  const groups = new Map<string, { clientId: string, created: Date, used: Date | null, live: boolean }>()
-  for (const t of await repo.tokens.listBySub(sub)) {
-    const g = groups.get(t.grantId) ?? { clientId: t.clientId, created: t.createdAt, used: null, live: false }
+interface GrantGroup { grantId: string, clientId: string, sub: string, name: string, created: Date, used: Date | null, expires: Date | null, live: boolean }
+
+/** 依 grantId 分組：createdAt 取最早、lastUsedAt 取最晚；只要還有一個沒過期的 token 就算有效。 */
+async function groupConnections(repo: OauthRepo, tokens: TokenDoc[], now: Date): Promise<(ConnectionView & { sub: string, userName: string })[]> {
+  const groups = new Map<string, GrantGroup>()
+  for (const t of tokens) {
+    const g = groups.get(t.grantId) ?? { grantId: t.grantId, clientId: t.clientId, sub: t.sub, name: t.name, created: t.createdAt, used: null, expires: t.grantExpiresAt, live: false }
     if (t.createdAt < g.created) g.created = t.createdAt
     if (t.lastUsedAt && (!g.used || t.lastUsedAt > g.used)) g.used = t.lastUsedAt
+    if (t.grantExpiresAt && (!g.expires || t.grantExpiresAt < g.expires)) g.expires = t.grantExpiresAt
     if (t.expiresAt > now) g.live = true
     groups.set(t.grantId, g)
   }
-  const out: ConnectionView[] = []
-  for (const [grantId, g] of groups) {
+  const out: (ConnectionView & { sub: string, userName: string })[] = []
+  for (const g of groups.values()) {
     if (!g.live) continue
     const client = await repo.clients.findByClientId(g.clientId)
-    out.push({ grantId, clientName: client?.clientName ?? '未知的用戶端', createdAt: g.created.toISOString(), lastUsedAt: g.used?.toISOString() ?? null })
+    out.push({
+      grantId: g.grantId, clientName: client?.clientName ?? '未知的用戶端', createdAt: g.created.toISOString(),
+      lastUsedAt: g.used?.toISOString() ?? null, expiresAt: g.expires?.toISOString() ?? null, sub: g.sub, userName: g.name,
+    })
   }
   return out.sort((x, y) => y.createdAt.localeCompare(x.createdAt))
+}
+
+/** 本人還有效的連線：未撤銷、且還有沒過期的 token，依 grantId 分組。 */
+export async function listConnections(repo: OauthRepo, sub: string, now: Date): Promise<ConnectionView[]> {
+  return (await groupConnections(repo, await repo.tokens.listBySub(sub), now)).map(({ sub: _s, userName: _u, ...view }) => view)
+}
+
+/** admin：所有人還有效的連線。權限由呼叫端（API 路由）檢查。 */
+export async function listAllConnections(repo: OauthRepo, now: Date): Promise<AdminConnectionView[]> {
+  return groupConnections(repo, await repo.tokens.listLive(now), now)
 }
 
 /** 撤銷整組連線；不是本人的（或不存在）一律 404。 */
@@ -120,4 +139,20 @@ export async function revokeConnection(repo: OauthRepo, user: AuthzUser, grantId
   const client = await repo.clients.findByClientId(mine.clientId)
   await repo.tokens.revokeGrant(grantId, now)
   await a.audit({ actor: { sub: user.sub, name: user.name }, module: 'dcsn', action: 'dcsn.oauth.revoke', target: (client?.clientName ?? mine.clientId).slice(0, 80), result: 'ok', ip: a.ip })
+}
+
+/**
+ * admin：撤銷任何人的連線（整條 grant 的 access 與 refresh）。權限由呼叫端（API 路由）檢查。
+ * 不存在或已撤銷 → 404。操作紀錄記「誰撤銷了誰的哪個用戶端」，不含 token。
+ */
+export async function revokeAnyConnection(repo: OauthRepo, admin: AuthzUser, grantId: string, now: Date, a: AuthzAudit): Promise<void> {
+  await assertAuditReady(a)
+  const owner = (await repo.tokens.listLiveByGrant(String(grantId)))[0]
+  if (!owner) throw createError({ statusCode: 404, statusMessage: 'not_found', message: '找不到這個連線，可能已經撤銷' })
+  const client = await repo.clients.findByClientId(owner.clientId)
+  await repo.tokens.revokeGrant(owner.grantId, now)
+  await a.audit({
+    actor: { sub: admin.sub, name: admin.name }, module: 'dcsn', action: 'dcsn.oauth.admin_revoke',
+    target: `${owner.name || owner.sub}／${client?.clientName ?? owner.clientId}`.slice(0, 80), result: 'ok', ip: a.ip,
+  })
 }

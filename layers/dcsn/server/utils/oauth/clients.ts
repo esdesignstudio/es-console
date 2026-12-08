@@ -31,7 +31,23 @@ const GRANTS = ['authorization_code', 'refresh_token']
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** https 都可以；http 只允許 localhost／127.0.0.1（任意 port）。不接受網址片段、反斜線、帳密與未正規化的寫法。 */
+/**
+ * redirect_uri 主機白名單（I3：只允許指定主機）。
+ * - REMOTE：只收 https、預設埠、主機名完全相同（不含子網域）。claude.ai 自家連接器的回呼是
+ *   `https://claude.ai/api/mcp/auth_callback`（Anthropic 文件也列了 `https://claude.com/api/mcp/auth_callback`）；
+ *   桌面版走同一個回呼。
+ * - LOOPBACK：本機用戶端（Claude Code、MCP Inspector 等）用 http 或 https、任意埠。
+ * 要加主機時改這裡（見 README「臘腸狗 MCP › redirect_uri 白名單」），不要放寬成「任何 https」。
+ */
+export const REDIRECT_HOST_ALLOWLIST = {
+  remote: ['claude.ai', 'claude.com'],
+  loopback: ['localhost', '127.0.0.1', '[::1]'],
+} as const
+
+/**
+ * 只收白名單主機。不接受網址片段、反斜線、帳密與未正規化的寫法（大小寫、寫出預設埠、../ 都算未正規化）。
+ * 註冊和授權時都會呼叫（白名單上線前註冊的用戶端在授權時會被擋下）。
+ */
 export function isAllowedRedirectUri(raw: unknown): boolean {
   if (typeof raw !== 'string' || raw.length > 2000) return false
   // 字串要已是正規化形式，授權時才能逐字比對、302 Location 也才不會被解析差異動手腳。
@@ -43,8 +59,9 @@ export function isAllowedRedirectUri(raw: unknown): boolean {
     return false
   }
   if (raw !== u.href || u.hash || u.username || u.password) return false
-  if (u.protocol === 'https:') return true
-  return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')
+  const host = u.hostname
+  if ((REDIRECT_HOST_ALLOWLIST.loopback as readonly string[]).includes(host)) return u.protocol === 'http:' || u.protocol === 'https:'
+  return u.protocol === 'https:' && u.port === '' && (REDIRECT_HOST_ALLOWLIST.remote as readonly string[]).includes(host)
 }
 
 const fail = (error: RegisterError['error'], error_description: string): RegisterError => ({ error, error_description })
@@ -56,7 +73,7 @@ export async function registerClient(repo: ClientRepo, body: unknown): Promise<R
     return fail('invalid_redirect_uri', `redirect_uris 要有 1 到 ${MAX_REDIRECT_URIS} 個`)
   }
   if (!uris.every(isAllowedRedirectUri)) {
-    return fail('invalid_redirect_uri', 'redirect_uri 必須是 https，或 http://localhost、http://127.0.0.1')
+    return fail('invalid_redirect_uri', 'redirect_uri 只接受 https://claude.ai、https://claude.com，或本機（localhost、127.0.0.1、[::1]）的回呼網址')
   }
   const rawName = body.client_name
   if (rawName !== undefined && typeof rawName !== 'string') return fail('invalid_client_metadata', 'client_name 必須是文字')

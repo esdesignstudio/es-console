@@ -104,6 +104,8 @@ export function memOauthRepo(opts: { insertDelay?: boolean } = {}): OauthRepo & 
         if (r) tokens.update(r.id, { lastUsedAt: now })
       },
       listBySub: async sub => tokens.filter(t => t.sub === sub && t.revokedAt === null),
+      listLive: async now => tokens.filter(t => t.revokedAt === null && t.expiresAt > now),
+      listLiveByGrant: async grantId => tokens.filter(t => t.grantId === grantId && t.revokedAt === null),
     },
   }
 }

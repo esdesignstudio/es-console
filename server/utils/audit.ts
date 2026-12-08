@@ -10,7 +10,7 @@ export type AuditAction = 'site.create' | 'site.update' | 'site.suspend' | 'site
   | 'dcsn.content.write' | 'dcsn.content.create' | 'dcsn.content.publish' | 'dcsn.content.restore'
   | 'dcsn.media.upload' | 'dcsn.media.drop' | 'dcsn.category.create'
   | 'dcsn.schema.propose' | 'dcsn.schema.approve' | 'dcsn.schema.reject' | 'dcsn.schema.execute' | 'dcsn.schema.restore'
-  | 'dcsn.oauth.connect' | 'dcsn.oauth.revoke'
+  | 'dcsn.oauth.connect' | 'dcsn.oauth.revoke' | 'dcsn.oauth.admin_revoke'
 
 export interface AuditInput {
   actor: { sub: string; name: string }

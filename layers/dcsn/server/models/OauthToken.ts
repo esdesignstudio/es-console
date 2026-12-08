@@ -9,6 +9,8 @@ const schema = new mongoose.Schema({
   sub: { type: String, required: true, index: true },
   name: { type: String, default: '' },
   expiresAt: { type: Date, required: true },
+  /** 整條連線的絕對到期時間（GRANT_MAX_AGE_MS） */
+  grantExpiresAt: { type: Date, default: null },
   rotatedAt: { type: Date, default: null },
   revokedAt: { type: Date, default: null },
   lastUsedAt: { type: Date, default: null },

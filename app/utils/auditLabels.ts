@@ -27,6 +27,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'dcsn.schema.restore': '臘腸狗還原欄位',
   'dcsn.oauth.connect': '臘腸狗 MCP 連線授權',
   'dcsn.oauth.revoke': '臘腸狗 MCP 撤銷連線',
+  'dcsn.oauth.admin_revoke': '臘腸狗 MCP 管理員撤銷他人連線',
 }
 
 export const actionLabel = (a: string): string => ACTION_LABELS[a] ?? a

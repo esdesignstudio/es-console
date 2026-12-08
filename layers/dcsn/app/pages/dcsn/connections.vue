@@ -15,6 +15,7 @@
             <th>AI 工具</th>
             <th>連線時間</th>
             <th>最近使用</th>
+            <th>到期（需重新授權）</th>
             <th />
           </tr>
         </thead>
@@ -23,12 +24,13 @@
             <td class="sc-nowrap"><span class="sc-name-main">{{ c.clientName }}</span></td>
             <td class="sc-nowrap">{{ timeText(c.createdAt) }}</td>
             <td class="sc-nowrap">{{ c.lastUsedAt ? timeText(c.lastUsedAt) : '尚未使用' }}</td>
+            <td class="sc-nowrap">{{ c.expiresAt ? timeText(c.expiresAt) : '—' }}</td>
             <td class="text-right">
               <UButton size="sm" variant="outline" color="neutral" label="中斷連線" :loading="busy === c.grantId" :disabled="!!busy" @click="revoke(c)" />
             </td>
           </tr>
           <tr v-if="!loading && !items.length">
-            <td colspan="4" class="py-8 text-center sc-soft">目前沒有連線</td>
+            <td colspan="5" class="py-8 text-center sc-soft">目前沒有連線</td>
           </tr>
         </tbody>
       </table>

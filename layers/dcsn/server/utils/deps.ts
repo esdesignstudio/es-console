@@ -321,7 +321,7 @@ const codeOf = (r: any): CodeDoc => ({
 })
 const tokenOf = (r: any): TokenDoc => ({
   id: String(r._id), hash: r.hash, kind: r.kind, grantId: r.grantId, clientId: r.clientId, sub: r.sub, name: r.name ?? '',
-  expiresAt: r.expiresAt, rotatedAt: r.rotatedAt ?? null, revokedAt: r.revokedAt ?? null, lastUsedAt: r.lastUsedAt ?? null, createdAt: r.createdAt,
+  expiresAt: r.expiresAt, grantExpiresAt: r.grantExpiresAt ?? null, rotatedAt: r.rotatedAt ?? null, revokedAt: r.revokedAt ?? null, lastUsedAt: r.lastUsedAt ?? null, createdAt: r.createdAt,
 })
 
 export function mongoOauthRepo(): OauthRepo {
@@ -399,6 +399,14 @@ export function mongoOauthRepo(): OauthRepo {
       async listBySub(sub) {
         await connectDb()
         return (await OauthToken.find({ sub, revokedAt: null }).lean()).map(tokenOf)
+      },
+      async listLive(now) {
+        await connectDb()
+        return (await OauthToken.find({ revokedAt: null, expiresAt: { $gt: now } }).lean()).map(tokenOf)
+      },
+      async listLiveByGrant(grantId) {
+        await connectDb()
+        return (await OauthToken.find({ grantId, revokedAt: null }).lean()).map(tokenOf)
       },
     },
   }

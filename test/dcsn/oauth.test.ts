@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { bearerChallenge, verifyBearer } from '../../layers/dcsn/server/utils/oauth/bearer'
-import { registerClient } from '../../layers/dcsn/server/utils/oauth/clients'
+import { isAllowedRedirectUri, registerClient } from '../../layers/dcsn/server/utils/oauth/clients'
 import { authServerMetadata, resourceMetadata } from '../../layers/dcsn/server/utils/oauth/metadata'
-import { createAuthCode, exchangeToken, newGrantId, oauthErrorStatus, type OAuthError, type TokenResponse } from '../../layers/dcsn/server/utils/oauth/token'
+import { createAuthCode, exchangeToken, GRANT_MAX_AGE_MS, newGrantId, oauthErrorStatus, type OAuthError, type TokenResponse } from '../../layers/dcsn/server/utils/oauth/token'
 import { memOauthRepo } from './memRepo'
 
 const ORIGIN = 'https://console.example.com'
@@ -57,13 +57,49 @@ describe('registerClient', () => {
   })
   it('網址片段、反斜線、未正規化的 redirect_uri 都拒絕', async () => {
     const repo = memOauthRepo()
-    for (const bad of ['https://x/cb#', 'https://x/cb#frag', 'http://localhost\\@evil.com/', 'https://x', 'HTTPS://X/cb', 'https://x/a/../cb'])
+    for (const bad of ['https://claude.ai/cb#', 'https://claude.ai/cb#frag', 'http://localhost\\@evil.com/', 'https://claude.ai', 'HTTPS://CLAUDE.AI/cb', 'https://claude.ai/a/../cb'])
       expect(await registerClient(repo.clients, { redirect_uris: [bad] }), bad).toMatchObject({ error: 'invalid_redirect_uri' })
+    expect(repo.clientRows).toHaveLength(0)
+  })
+  it('redirect_uri 主機白名單：claude.ai、claude.com（https、預設埠）與本機回環位址（任意埠）可以', async () => {
+    const repo = memOauthRepo()
+    for (const good of [
+      'https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback',
+      'http://localhost:33418/callback', 'https://localhost/cb', 'http://127.0.0.1:8080/cb', 'https://127.0.0.1:9/cb',
+      'http://[::1]:5555/callback', 'http://localhost/cb',
+    ]) {
+      expect(isAllowedRedirectUri(good), good).toBe(true)
+      expect(await registerClient(repo.clients, { redirect_uris: [good] }), good).toMatchObject({ redirect_uris: [good] })
+    }
+  })
+  it('redirect_uri 白名單以外一律 invalid_redirect_uri（含各種繞過寫法）', async () => {
+    const repo = memOauthRepo()
+    for (const bad of [
+      'https://attacker.example/cb',
+      'https://claude.ai.evil.com/cb', // 白名單當前綴
+      'https://evilclaude.ai/cb', // 白名單當後綴
+      'https://api.claude.ai/cb', 'https://www.claude.com/cb', // 子網域也不收
+      'https://claude.ai@evil.com/cb', // userinfo 夾帶
+      'https://evil.com@claude.ai/cb', // userinfo 在白名單主機前
+      'https://Claude.AI/api/mcp/auth_callback', // 大小寫（未正規化）
+      'https://claude.ai:8443/api/mcp/auth_callback', // 非預設埠
+      'https://claude.ai:443/api/mcp/auth_callback', // 寫出預設埠（未正規化）
+      'http://claude.ai/api/mcp/auth_callback', // claude.ai 只收 https
+      'https://claude.ai./cb', // 結尾點
+      'https://localhost.evil.com/cb', 'http://127.0.0.1.nip.io/cb', 'http://0.0.0.0:3000/cb', 'http://10.0.0.1/cb',
+      'http://[::ffff:127.0.0.1]/cb', 'http://2130706433/cb',
+      'javascript:alert(1)', 'claude://callback', 'ftp://localhost/cb',
+    ]) {
+      expect(isAllowedRedirectUri(bad), bad).toBe(false)
+      expect(await registerClient(repo.clients, { redirect_uris: [bad] }), bad).toMatchObject({ error: 'invalid_redirect_uri' })
+    }
+    // 只要有一個不在白名單，整筆註冊都拒絕
+    expect(await registerClient(repo.clients, { redirect_uris: ['https://claude.ai/api/mcp/auth_callback', 'https://evil.com/cb'] })).toMatchObject({ error: 'invalid_redirect_uri' })
     expect(repo.clientRows).toHaveLength(0)
   })
   it('超過 5 個、0 個、名稱太長、非 none 驗證方式都拒絕', async () => {
     const repo = memOauthRepo()
-    const six = Array.from({ length: 6 }, (_, i) => `https://a.example/${i}`)
+    const six = Array.from({ length: 6 }, (_, i) => `https://claude.ai/cb${i}`)
     expect(await registerClient(repo.clients, { redirect_uris: six })).toMatchObject({ error: 'invalid_redirect_uri' })
     expect(await registerClient(repo.clients, { redirect_uris: [] })).toMatchObject({ error: 'invalid_redirect_uri' })
     expect(await registerClient(repo.clients, { client_name: 'n'.repeat(101), redirect_uris: [REDIRECT] })).toMatchObject({ error: 'invalid_client_metadata' })
@@ -161,6 +197,48 @@ describe('refresh', () => {
   })
 })
 
+describe('grant 絕對壽命（90 天）', () => {
+  const DAY = 24 * 3600_000
+  const refreshAt = async (s: Awaited<ReturnType<typeof setup>>, rt: string, at: Date) =>
+    s.exchange({ grant_type: 'refresh_token', refresh_token: rt, client_id: s.reg.client_id }, at)
+  it('常數是 90 天；首次換 token 時記下 grant 到期日，所有 token 都帶同一個到期日', async () => {
+    expect(GRANT_MAX_AGE_MS).toBe(90 * DAY)
+    const s = await setup()
+    const t = await s.exchange(s.form())
+    expect(isTokens(t)).toBe(true)
+    expect(s.repo.tokenRows.every(x => x.grantExpiresAt?.getTime() === NOW.getTime() + 90 * DAY)).toBe(true)
+  })
+  it('refresh 換發不延長：每 20 天換一次，到第 90 天後 refresh 失敗、要重新授權', async () => {
+    const s = await setup()
+    let t = await s.exchange(s.form())
+    if (!isTokens(t)) throw new Error('exchange failed')
+    for (const d of [20, 40, 60, 80]) {
+      const r = await refreshAt(s, t.refresh_token, later(d * DAY))
+      if (!isTokens(r)) throw new Error(`refresh failed at day ${d}`)
+      t = r
+    }
+    // 第 80 天換到的 refresh token 期限不能超過 grant 到期日（第 90 天），access token 也一樣
+    const live = s.repo.tokenRows.filter(x => !x.rotatedAt && x.kind === 'refresh')
+    expect(live[0]!.expiresAt.getTime()).toBe(NOW.getTime() + 90 * DAY)
+    expect(await refreshAt(s, t.refresh_token, later(90 * DAY + 1))).toMatchObject({ error: 'invalid_grant' })
+    expect(s.repo.tokenRows.every(x => x.grantExpiresAt?.getTime() === NOW.getTime() + 90 * DAY)).toBe(true)
+  })
+  it('接近到期時換發的 access token 也不會超過 grant 到期日', async () => {
+    const s = await setup()
+    let t = await s.exchange(s.form())
+    if (!isTokens(t)) throw new Error('exchange failed')
+    for (const d of [25, 50, 75]) {
+      const n = await refreshAt(s, t.refresh_token, later(d * DAY))
+      if (!isTokens(n)) throw new Error(`refresh failed at day ${d}`)
+      t = n
+    }
+    const at = later(90 * DAY - 10 * 60_000) // 到期前 10 分鐘
+    const r = await refreshAt(s, t.refresh_token, at)
+    if (!isTokens(r)) throw new Error('refresh failed')
+    expect(r.expires_in).toBe(600)
+    expect(await verifyBearer(s.repo, `Bearer ${r.access_token}`, later(90 * DAY + 1))).toBeNull()
+  })
+})
 describe('refresh 並行重用', () => {
   it('同一個 refresh token 並行兩次：整條連線所有 token 都被撤銷，新發的 access 驗不過', async () => {
     const s = await setup({ insertDelay: true })

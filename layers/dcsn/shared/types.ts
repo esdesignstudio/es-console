@@ -41,6 +41,14 @@ export interface ConnectionView {
   clientName: string
   createdAt: string
   lastUsedAt: string | null
+  /** 整條連線的絕對到期日（授權後 90 天，refresh 不延長）；舊資料沒記時為 null。 */
+  expiresAt: string | null
+}
+
+/** admin「所有連線」頁的一列：多了使用者。 */
+export interface AdminConnectionView extends ConnectionView {
+  sub: string
+  userName: string
 }
 
 /** 上傳區的一個檔案：6 碼代碼給 AI 引用。日期是 ISO 字串。 */

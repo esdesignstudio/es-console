@@ -153,7 +153,12 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 - 寫入預設只存草稿；寫入前先存內容快照，可在 console 還原。發布要 PM 明確同意。
 - 改 schema 只能提計畫，由 PM 在 console 核准（計畫 30 分鐘內有效），執行前自動備份，備份可還原。schema 只增不減。
 - 上傳區：PM 在 console 把檔案丟進去拿到 6 碼代碼，AI 用 `upload_dropped_media` 上傳到站台媒體庫。單檔上限 20MB、一次最多 10 檔，7 天後刪除。
-- OAuth：access token 1 小時；refresh token 30 天，每次使用都換發新的；授權碼 10 分鐘且只能用一次；只接受 PKCE S256。PM 可在「連線」頁撤銷，撤銷後下一次呼叫回 401。
+- OAuth：access token 1 小時；refresh token 30 天，每次使用都換發新的；授權碼 10 分鐘且只能用一次；只接受 PKCE S256。每條連線（grant）另有**絕對壽命 90 天**（`GRANT_MAX_AGE_MS`，`layers/dcsn/server/utils/oauth/token.ts`），從授權起算，refresh 換發不延長，到期後 claude.ai 會被要求重新連線（要在公司網路內重新按允許）。PM 可在「我的連線」頁撤銷，撤銷後下一次呼叫回 401。
+- redirect_uri 白名單（`REDIRECT_HOST_ALLOWLIST`，`layers/dcsn/server/utils/oauth/clients.ts`）：動態註冊與授權時都檢查，只接受
+  - `https://claude.ai/...`、`https://claude.com/...`：只收 https、預設埠、主機名完全相同，**不含子網域**（claude.ai 連接器的回呼是 `https://claude.ai/api/mcp/auth_callback`）；
+  - `localhost`、`127.0.0.1`、`[::1]` 的 http 或 https、任意埠（Claude Code 等本機用戶端）。
+  - 其他一律拒絕（註冊回 `invalid_redirect_uri`；白名單收緊前註冊的用戶端在授權頁直接顯示錯誤，不轉址）。
+  - **要加主機**：把主機名加進 `REDIRECT_HOST_ALLOWLIST.remote`（只收 https、預設埠、完全相同的主機名），在 `test/dcsn/oauth.test.ts` 的白名單測試補上允許與繞過案例，再請 Les 同意後部署。不要改成「任何 https」或用 `endsWith` 比對子網域：攻擊者能註冊任意回呼網址，再騙 PM 按一次「允許」就能拿到 token。
 - 排程：每天 04:15（容器 `TZ=Asia/Taipei`）執行 `cleanup:dcsn`，清掉超過保留天數的快照、備份與過期上傳檔。
 
 ### 環境變數與主機設定
@@ -163,6 +168,14 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
   - 對外開放：`/mcp`（20r/s、讀取逾時 120 秒）、`/.well-known/oauth-*`、`/oauth/token`（每分鐘 30 次）、`/oauth/register`（每分鐘 5 次）。
   - 白名單內：`/oauth/authorize`（授權頁）、`/dcsn/*`、`/api/dcsn/*`。`/api/dcsn/drops` 單獨一段，`client_max_body_size 201m`（10 檔 × 20MB）。
 - 上線前對 `/mcp` 的白名單外驗證：`/mcp` 沒帶 token 應回 401（不是 403）；`/oauth/authorize`、`/dcsn/sites`、`/api/dcsn/sites` 應回 403。
+
+### PM 停用或離職時
+console 沒有使用者資料庫，PM 的 SSO 帳號停用後，他之前授權的 claude.ai 連線不會自動失效（最多撐到 grant 的 90 天到期）。處理方式：
+1. 停用 SSO 帳號當天，請工程師到 console 主機的 Mongo 撤銷他名下所有連線（`sub` 是他在 StudioCore 的使用者 id，可從操作紀錄的 actor 查到）：
+   `db.dcsn_oauth_tokens.updateMany({ sub: '<sub>', revokedAt: null }, { $set: { revokedAt: new Date() } })`
+2. 撤銷後他的 claude.ai 下一次呼叫 `/mcp` 會回 401，refresh 也會失敗。
+3. 一併撤銷他的 Figma 外掛 token（見「網頁轉 Figma」）。
+4. 到操作紀錄查他最近 90 天的 `dcsn.*` 操作，確認沒有異常寫入或發布。
 
 ### 實測
 部署到 SIT 後照 `docs/superpowers/plans/2026-12-08-dcsn-mcp-sit-checklist.md` 逐項檢查。**不要在正式站測 schema 改動。**
