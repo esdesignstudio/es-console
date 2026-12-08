@@ -1,0 +1,186 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import {
+  applyChanges, cloneTaxonomy, detectShape, rebuildMeta, summarizeChanges, taxonomyMeta, validateAddOnly,
+} from '../../layers/dcsn/server/utils/schemaOps'
+
+const load = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/${n}.json`, import.meta.url), 'utf8'))
+const single = () => load('single-array')
+const cdict = () => load('collection-dict')
+const carr = () => load('collection-array')
+
+let n = 0
+const genId = () => String(++n).padStart(8, '0')
+const field = { key: 'subtitle', type: 'text', label: '副標題' }
+
+const ok = (r: { after: any } | { errors: string[] }) => {
+  if ('errors' in r) throw new Error(r.errors.join('; '))
+  return r.after
+}
+const byKey = (list: any[], key: string) => list.find((b: any) => b.key === key)
+
+describe('detectShape', () => {
+  it('三種形狀', () => {
+    expect(detectShape(single())).toBe('single-array')
+    expect(detectShape(cdict())).toBe('collection-dict')
+    expect(detectShape(carr(), 'collection')).toBe('collection-array')
+    expect(() => detectShape({ foo: 1 })).toThrow('形狀')
+  })
+})
+
+describe('applyChanges', () => {
+  it('single：addField 同時加進 article[] 與頂層 blocks[] 同 key 區塊，既有 id 不變', () => {
+    const before = single()
+    const after = ok(applyChanges(before, [{ op: 'addField', location: 'article', blockKey: 'hero', field }], { genId }))
+    const a = byKey(after.article, 'hero').fields
+    const t = byKey(after.blocks, 'hero').fields
+    for (const fs of [a, t]) {
+      expect(fs).toHaveLength(2)
+      expect(fs[1]).toMatchObject({ key: 'subtitle', type: 'text', label: '副標題', flexible: [], helper: '', placeholder: '', validation: {}, value: '' })
+      expect(fs[1].id).toMatch(/^field-[0-9a-z]{8}$/)
+    }
+    expect(a[1].id).toBe(t[1].id)
+    expect(a[0].id).toBe('field-cc22dd')
+    expect(before).toEqual(single()) // 沒動到輸入
+  })
+
+  it('collection-array：addField 兩邊都加', () => {
+    const after = ok(applyChanges(carr(), [{ op: 'addField', location: 'aside', blockKey: 'seo', field }], { kind: 'collection' }))
+    expect(byKey(after.aside, 'seo').fields.map((f: any) => f.key)).toEqual(['og_image', 'subtitle'])
+    expect(byKey(after.blocks, 'seo').fields.map((f: any) => f.key)).toEqual(['og_image', 'subtitle'])
+  })
+
+  it('collection-dict：addField 只加在 article.blocks 對應區塊，補 column 12', () => {
+    const after = ok(applyChanges(cdict(), [{ op: 'addField', location: 'article', blockKey: 'body', field }]))
+    expect(byKey(after.article.blocks, 'body').fields[1]).toEqual({ column: 12, key: 'subtitle', type: 'text', label: '副標題', value: '' })
+    expect(after.blocks).toBeUndefined()
+  })
+
+  it('addBlock 到 single aside：頂層 blocks 新區塊 location = aside', () => {
+    const after = ok(applyChanges(single(), [{ op: 'addBlock', location: 'aside', block: { key: 'extra', title: '額外', fields: [field] } }], { genId }))
+    const a = byKey(after.aside, 'extra')
+    const t = byKey(after.blocks, 'extra')
+    expect(a).toMatchObject({ devShow: false, title: '額外' })
+    expect(a.id).toMatch(/^block-[0-9a-z]{8}$/)
+    expect(a.location).toBeUndefined()
+    expect(t.location).toBe('aside')
+    expect(t.id).toBe(a.id)
+    expect(t.fields[0].id).toBe(a.fields[0].id)
+  })
+
+  it('addBlock 到 collection-dict：只加 {key, fields}，欄位補 column', () => {
+    const after = ok(applyChanges(cdict(), [{ op: 'addBlock', location: 'aside', block: { key: 'extra', fields: [field] } }]))
+    expect(byKey(after.aside.blocks, 'extra')).toEqual({ key: 'extra', fields: [{ column: 12, key: 'subtitle', type: 'text', label: '副標題', value: '' }] })
+  })
+
+  it('新 key 與既有重複 → errors（指出 key 與位置）', () => {
+    const r = applyChanges(single(), [
+      { op: 'addField', location: 'article', blockKey: 'hero', field: { key: 'heading', type: 'text', label: 'x' } },
+      { op: 'addBlock', location: 'article', block: { key: 'hero', fields: [] } },
+      { op: 'addField', location: 'article', blockKey: 'nope', field },
+    ])
+    expect('errors' in r && r.errors).toHaveLength(3)
+    expect((r as any).errors[0]).toContain('heading')
+    expect((r as any).errors[0]).toContain('hero')
+    expect((r as any).errors[2]).toContain('nope')
+  })
+
+  it('reorder 少一個 key → errors；正確排列 → 順序改變且 key 全在', () => {
+    const bad = applyChanges(single(), [{ op: 'reorder', location: 'article', blockKey: 'default', order: ['title'] }])
+    expect('errors' in bad).toBe(true)
+    const after = ok(applyChanges(single(), [{ op: 'reorder', location: 'article', blockKey: 'default', order: ['slug', 'title'] }]))
+    expect(byKey(after.article, 'default').fields.map((f: any) => f.key)).toEqual(['slug', 'title'])
+    expect(byKey(after.blocks, 'default').fields.map((f: any) => f.key)).toEqual(['slug', 'title'])
+    expect(byKey(after.article, 'default').fields[1].id).toBe('field-9z8y7x')
+  })
+
+  it('reorder 區塊：article 順序與頂層 blocks 中同位置區塊一併重排；blocks 位置可整份重排', () => {
+    const a1 = ok(applyChanges(single(), [{ op: 'reorder', location: 'article', order: ['hero', 'default'] }]))
+    expect(a1.article.map((b: any) => b.key)).toEqual(['hero', 'default'])
+    expect(a1.blocks.map((b: any) => b.key)).toEqual(['hero', 'default', 'post_meta'])
+    const a2 = ok(applyChanges(single(), [{ op: 'reorder', location: 'blocks', order: ['post_meta', 'default', 'hero'] }]))
+    expect(a2.blocks.map((b: any) => b.key)).toEqual(['post_meta', 'default', 'hero'])
+    const d = ok(applyChanges(cdict(), [{ op: 'reorder', location: 'article', order: ['body', 'default'] }]))
+    expect(d.article.blocks.map((b: any) => b.key)).toEqual(['body', 'default'])
+    expect('errors' in applyChanges(cdict(), [{ op: 'reorder', location: 'blocks', order: [] }])).toBe(true)
+  })
+})
+
+describe('validateAddOnly', () => {
+  const added = () => ok(applyChanges(single(), [{ op: 'addField', location: 'article', blockKey: 'hero', field }]))
+
+  it('只增 → []', () => {
+    expect(validateAddOnly(single(), added())).toEqual([])
+    expect(validateAddOnly(cdict(), ok(applyChanges(cdict(), [{ op: 'addBlock', location: 'aside', block: { key: 'x', fields: [field] } }])))).toEqual([])
+  })
+
+  it('刪欄位、改 type、改 validation、改 id、改形狀各自被抓到', () => {
+    const del = single(); byKey(del.article, 'default').fields.pop()
+    const v1 = validateAddOnly(single(), del)
+    expect(v1.join('\n')).toContain('slug')
+    expect(v1.join('\n')).toContain('default')
+
+    const ty = single(); byKey(ty.article, 'default').fields[0].type = 'media'
+    expect(validateAddOnly(single(), ty).join('\n')).toContain('type')
+
+    const va = single(); byKey(va.article, 'default').fields[0].validation = {}
+    expect(validateAddOnly(single(), va).join('\n')).toContain('validation')
+
+    const id = single(); byKey(id.article, 'default').fields[0].id = 'field-zzzzzzzz'
+    expect(validateAddOnly(single(), id).join('\n')).toContain('id')
+
+    expect(validateAddOnly(single(), cdict()).join('\n')).toContain('形狀')
+  })
+
+  it('刪整個區塊、頂層 blocks 缺 location 也被抓到', () => {
+    const del = single(); del.aside = []
+    expect(validateAddOnly(single(), del).join('\n')).toContain('post_meta')
+    const noLoc = added(); delete byKey(noLoc.blocks, 'hero').location
+    expect(validateAddOnly(single(), noLoc).join('\n')).toContain('location')
+  })
+})
+
+describe('summarizeChanges', () => {
+  it('列出新增 key、欄位數前後、重排前後', () => {
+    const before = single()
+    const after = ok(applyChanges(before, [
+      { op: 'addField', location: 'article', blockKey: 'hero', field },
+      { op: 'addBlock', location: 'aside', block: { key: 'extra', fields: [field] } },
+      { op: 'reorder', location: 'article', blockKey: 'default', order: ['slug', 'title'] },
+    ]))
+    const s = summarizeChanges(before, after)
+    expect(s.addedKeys).toEqual(expect.arrayContaining(['article.hero.subtitle', 'aside.extra', 'aside.extra.subtitle']))
+    expect(s.blockFieldCounts).toContainEqual({ location: 'article', blockKey: 'hero', before: 1, after: 2 })
+    expect(s.blockFieldCounts).toContainEqual({ location: 'aside', blockKey: 'extra', before: 0, after: 1 })
+    expect(s.reorders).toEqual([{ location: 'article', blockKey: 'default', before: ['title', 'slug'], after: ['slug', 'title'] }])
+  })
+})
+
+describe('rebuildMeta / taxonomy', () => {
+  const entry = { id: 'news', name: { en_US: 'News list', 'zh-TW': '新聞中心列表頁資料' }, icon: { a: 1 }, display_fields: ['title'], extra: 1 }
+  it('collection 優先用單筆的 post_meta.name，name 原樣保留 map', () => {
+    const item = { en_US: 'News', 'zh-TW': '新聞中心' }
+    expect(rebuildMeta(entry, item)).toEqual({ id: 'news', name: item, icon: { a: 1 }, display_fields: ['title'] })
+    expect(rebuildMeta(entry)).toEqual({ id: 'news', name: entry.name, icon: { a: 1 }, display_fields: ['title'] })
+  })
+
+  const tax = () => ({
+    article: [],
+    aside: [{ key: 'post_meta', fields: [
+      { key: 'id', value: 'old_category' }, { key: 'name', value: { 'zh-TW': '舊' } },
+      { key: 'max_selectable', value: '1' }, { key: 'layer', value: '1' },
+    ] }],
+  })
+  it('cloneTaxonomy 只改四個 value', () => {
+    const src = tax()
+    const out: any = cloneTaxonomy(src, { categoryId: 'support_tag', name: { 'zh-TW': '支援標籤' }, maxSelectable: 0, layer: 1 })
+    const f = Object.fromEntries(out.aside[0].fields.map((x: any) => [x.key, x.value]))
+    expect(f).toEqual({ id: 'support_tag', name: { 'zh-TW': '支援標籤' }, max_selectable: '0', layer: '1' })
+    expect(src).toEqual(tax())
+    expect(() => cloneTaxonomy({ aside: [] }, { categoryId: 'a', name: {}, maxSelectable: 1, layer: 1 })).toThrow('post_meta')
+  })
+  it('taxonomyMeta 帶 related', () => {
+    expect(taxonomyMeta({ categoryId: 'support_tag', name: { 'zh-TW': 'x' }, related: ['support'] }))
+      .toEqual({ id: 'support_tag', name: { 'zh-TW': 'x' }, related: ['support'], icon: '', display_fields: [] })
+  })
+})

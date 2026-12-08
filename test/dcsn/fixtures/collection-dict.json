@@ -1,0 +1,16 @@
+{
+  "article": { "blocks": [
+    { "key": "default", "fields": [
+      { "column": 12, "key": "title", "label": "標題", "type": "text", "value": "" },
+      { "column": 12, "key": "slug", "label": "網址", "type": "text", "value": "" }
+    ] },
+    { "key": "body", "fields": [
+      { "column": 12, "key": "content", "label": "內文", "type": "editor", "value": "" }
+    ] }
+  ] },
+  "aside": { "blocks": [
+    { "key": "post_meta", "fields": [
+      { "column": 12, "key": "og_title", "label": "OG 標題", "type": "text", "value": "" }
+    ] }
+  ] }
+}
