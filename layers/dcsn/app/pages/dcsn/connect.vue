@@ -16,6 +16,7 @@
           <p class="connect-lead">
             允許 <strong>{{ view.clientName }}</strong> 代表你（<strong>{{ view.name }}</strong>）操作臘腸狗？
           </p>
+          <p class="sc-soft">授權完成後會回到 <span class="sc-code">{{ view.redirectHost }}</span></p>
           <div class="flex gap-2">
             <UButton label="允許" :loading="busy === 'allow'" :disabled="!!busy" @click="answer(true)" />
             <UButton label="拒絕" variant="outline" color="neutral" :loading="busy === 'deny'" :disabled="!!busy" @click="answer(false)" />

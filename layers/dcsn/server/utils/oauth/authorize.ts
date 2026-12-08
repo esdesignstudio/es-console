@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import { createError } from 'h3'
 import type { AuditInput } from '../../../../../server/utils/audit'
-import type { ConnectionView } from '../../../shared/types'
+import type { ConnectionView, ConsentRequestView } from '../../../shared/types'
 import { createAuthCode, newGrantId, type OauthRepo } from './token'
 
 export const REQUEST_TTL_MS = 10 * 60_000
@@ -42,13 +42,13 @@ export async function startAuthorize(repo: Pick<OauthRepo, 'clients' | 'requests
   if (!redirectUri || !client.redirectUris.includes(redirectUri)) throw noRedirect('回呼網址和註冊的不一致，請回到 AI 工具重新連線')
 
   const state = str(query.state)
+  if (query.state !== undefined && (state === undefined || state.length > 1000)) return { redirect: withParams(redirectUri, { error: 'invalid_request' }) }
   const fail = (error: string) => ({ redirect: withParams(redirectUri!, { error, state }) })
   const challenge = str(query.code_challenge)
   if (str(query.response_type) !== 'code') return fail('invalid_request')
   if (str(query.code_challenge_method) !== 'S256') return fail('invalid_request')
   // S256 的 challenge 是 sha256 的 base64url，固定 43 字。
   if (!challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return fail('invalid_request')
-  if (query.state !== undefined && (state === undefined || state.length > 1000)) return { redirect: withParams(redirectUri, { error: 'invalid_request' }) }
   const resource = str(query.resource)
   if (query.resource !== undefined && (resource === undefined || (resource !== '' && resource !== `${origin}/mcp`))) return fail('invalid_target')
 
@@ -61,11 +61,11 @@ export async function startAuthorize(repo: Pick<OauthRepo, 'clients' | 'requests
 }
 
 /** 同意頁要顯示的資料；不含 code_challenge 等細節。 */
-export async function getRequestView(repo: Pick<OauthRepo, 'clients' | 'requests'>, id: string, userName: string, now: Date): Promise<{ clientName: string, name: string, expiresAt: string }> {
+export async function getRequestView(repo: Pick<OauthRepo, 'clients' | 'requests'>, id: string, userName: string, now: Date): Promise<ConsentRequestView> {
   const req = await repo.requests.find(id, now)
   if (!req) throw notFound()
   const client = await repo.clients.findByClientId(req.clientId)
-  return { clientName: client?.clientName ?? '未知的用戶端', name: userName, expiresAt: req.expiresAt.toISOString() }
+  return { clientName: client?.clientName ?? '未知的用戶端', name: userName, expiresAt: req.expiresAt.toISOString(), redirectHost: new URL(req.redirectUri).hostname }
 }
 
 async function assertAuditReady(a: Pick<AuthzAudit, 'ensureAuditStore'>): Promise<void> {

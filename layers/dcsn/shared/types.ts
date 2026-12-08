@@ -31,6 +31,8 @@ export interface ConsentRequestView {
   clientName: string
   name: string
   expiresAt: string
+  /** 授權完成後會回到的網域（redirect_uri 的 hostname）。 */
+  redirectHost: string
 }
 
 /** 「我的連線」一列：同一次同意（grantId）。 */

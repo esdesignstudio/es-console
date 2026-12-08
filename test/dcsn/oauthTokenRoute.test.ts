@@ -12,11 +12,12 @@ const VERIFIER = 'v'.repeat(50)
 const CHALLENGE = createHash('sha256').update(VERIFIER).digest('base64url')
 const REDIRECT = 'http://127.0.0.1:33418/cb'
 
+let stub: { config: Record<string, unknown> }
 let handler: (e: any) => Promise<any>
 const status = { code: 200 }
 
 beforeAll(async () => {
-  stubNitroGlobals({ publicOrigin: ORIGIN })
+  stub = stubNitroGlobals({ publicOrigin: ORIGIN, dcsnMcpEnabled: 'true' })
   vi.stubGlobal('setResponseHeader', (e: any, k: string, v: string) => { e.headers[k] = v })
   vi.stubGlobal('setResponseStatus', (_e: any, c: number) => { status.code = c })
   vi.stubGlobal('readRawBody', async (e: any) => e.raw)
@@ -28,6 +29,26 @@ async function newCode() {
   const code = await createAuthCode(repo, { clientId: c.clientId, redirectUri: REDIRECT, codeChallenge: CHALLENGE, sub: 'u', name: 'N', grantId: newGrantId(), now: new Date() })
   return { clientId: c.clientId, code }
 }
+
+describe('總開關關閉', () => {
+  it('/oauth/token 回 503 JSON、/oauth/authorize 回 503 純文字，且不碰資料', async () => {
+    const authorize = (await import('../../layers/dcsn/server/routes/oauth/authorize.get')).default as any
+    stub.config.dcsnMcpEnabled = 'false'
+    try {
+      const before = repo.codeRows.length
+      status.code = 200
+      expect(await handler({ headers: {}, body: { grant_type: 'password' } })).toEqual({ error: 'temporarily_unavailable' })
+      expect(status.code).toBe(503)
+      status.code = 200
+      const e: any = { headers: {}, query: { client_id: 'x' } }
+      expect(await authorize(e)).toBe('服務暫時停用')
+      expect(status.code).toBe(503)
+      expect(repo.requestRows).toHaveLength(0)
+      expect(repo.codeRows).toHaveLength(before)
+    }
+    finally { stub.config.dcsnMcpEnabled = 'true' }
+  })
+})
 
 describe('POST /oauth/token', () => {
   it('application/x-www-form-urlencoded 原始內容會被解析（readBody 沒給物件時）', async () => {

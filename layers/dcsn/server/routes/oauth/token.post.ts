@@ -1,3 +1,4 @@
+import { oauthGate } from '../../utils/oauth/gate'
 import { mongoOauthRepo } from '../../utils/deps'
 import { publicOriginOf } from '../../utils/oauth/metadata'
 import { exchangeToken, oauthErrorStatus, type TokenForm } from '../../utils/oauth/token'
@@ -18,6 +19,8 @@ async function readForm(event: Parameters<typeof readBody>[0]): Promise<TokenFor
 
 // POST /oauth/token（application/x-www-form-urlencoded）：不讀 cookie，不需登入。
 export default defineEventHandler(async (event) => {
+  const off = oauthGate(event, 'json')
+  if (off) return off
   setResponseHeader(event, 'Cache-Control', 'no-store')
   setResponseHeader(event, 'Pragma', 'no-cache')
   const out = await exchangeToken(mongoOauthRepo(), await readForm(event), new Date(), publicOriginOf(event))

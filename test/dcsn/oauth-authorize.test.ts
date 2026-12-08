@@ -39,6 +39,12 @@ describe('startAuthorize', () => {
     await expect(start({ client_id: 'nope' })).rejects.toMatchObject({ statusCode: 400 })
     await expect(start({ client_id: ['a', 'b'] })).rejects.toMatchObject({ statusCode: 400 })
   })
+  it('state 太長 → invalid_request（先於其他檢查，不回 state）', async () => {
+    const { start } = await setup()
+    const r = loc(await start({ state: 's'.repeat(1001), response_type: 'token' }))
+    expect(r.searchParams.get('error')).toBe('invalid_request')
+    expect(r.searchParams.has('state')).toBe(false)
+  })
   it('redirect_uri 省略：只有一個註冊值就用它；多個 → 400', async () => {
     const one = await setup()
     expect(loc(await one.start({ redirect_uri: undefined })).pathname).toBe('/dcsn/connect')
@@ -85,7 +91,7 @@ describe('getRequestView', () => {
     const { repo, reqId } = await setup()
     const id = await reqId()
     const v = await getRequestView(repo, id, 'Les', NOW)
-    expect(v).toEqual({ clientName: 'Claude', name: 'Les', expiresAt: later(10 * 60_000).toISOString() })
+    expect(v).toEqual({ clientName: 'Claude', name: 'Les', expiresAt: later(10 * 60_000).toISOString(), redirectHost: '127.0.0.1' })
     expect(JSON.stringify(v)).not.toContain(CHALLENGE)
     await expect(getRequestView(repo, id, 'Les', later(10 * 60_000 + 1))).rejects.toMatchObject({ statusCode: 404 })
     await expect(getRequestView(repo, 'nope', 'Les', NOW)).rejects.toMatchObject({ statusCode: 404 })
@@ -98,7 +104,7 @@ describe('consent', () => {
     const id = await reqId()
     const { redirectTo } = await consent(repo, ME, { req: id, approve: true }, NOW, audit)
     const u = new URL(redirectTo)
-    expect(`${u.origin}${u.pathname}`).toBe(REDIRECT.replace(/\/cb$/, '/cb'))
+    expect(`${u.origin}${u.pathname}`).toBe(REDIRECT)
     expect(u.searchParams.get('state')).toBe('st 1&x')
     const code = u.searchParams.get('code')!
     expect(code).toMatch(/^dcode_/)
