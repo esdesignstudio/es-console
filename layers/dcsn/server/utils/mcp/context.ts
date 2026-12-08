@@ -11,6 +11,8 @@ import { siteCredentials, toSiteView } from '../sites'
 export interface McpContext {
   user: { sub: string, name: string }
   ip: string
+  /** console 對外的 origin（組 schema 計畫的核准連結用）。 */
+  origin: string
   sites: {
     list(): Promise<SiteView[]>
     /** 站台不存在或沒打開就丟 ToolError。 */
@@ -29,10 +31,16 @@ export class ToolError extends Error {
 
 const text = (s: string): string => (s.length > 60 ? `${s.slice(0, 60)}…` : s)
 
-export function buildMcpContext(deps: DcsnDeps, user: { sub: string, name: string }, now: () => Date = () => new Date()): McpContext {
+export function buildMcpContext(
+  deps: DcsnDeps,
+  user: { sub: string, name: string },
+  opts: { now?: () => Date, origin?: string } = {},
+): McpContext {
+  const now = opts.now ?? (() => new Date())
   return {
     user: { sub: user.sub, name: user.name },
     ip: deps.ip,
+    origin: opts.origin ?? '',
     deps,
     sites: {
       async list() {

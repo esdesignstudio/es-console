@@ -413,6 +413,26 @@ describe('每日清理', () => {
     expect(snaps.rows.map(r => r.afterVersion)).toEqual([4, null])
   })
 
+  it('schema 備份超過保留天數就刪；沒執行的計畫過期就刪，執行過的計畫保留到保留天數', async () => {
+    const backups = [{ createdAt: ago(91) }, { createdAt: ago(89) }, { createdAt: ago(1) }]
+    const soon = new Date(now.getTime() + 10 * 60_000)
+    const plans = [
+      { id: 'p-expired-proposed', status: 'proposed' as const, createdAt: ago(1), expiresAt: ago(0.9) },
+      { id: 'p-expired-approved', status: 'approved' as const, createdAt: ago(1), expiresAt: ago(0.9) },
+      { id: 'p-rejected', status: 'rejected' as const, createdAt: ago(1), expiresAt: ago(0.9) },
+      { id: 'p-live', status: 'proposed' as const, createdAt: now, expiresAt: soon },
+      { id: 'p-executed-recent', status: 'executed' as const, createdAt: ago(10), expiresAt: ago(9.9) },
+      { id: 'p-failed-recent', status: 'failed' as const, createdAt: ago(10), expiresAt: ago(9.9) },
+      { id: 'p-executed-old', status: 'executed' as const, createdAt: ago(91), expiresAt: ago(90.9) },
+      { id: 'p-failed-old', status: 'failed' as const, createdAt: ago(95), expiresAt: ago(94.9) },
+    ]
+    const store = memCleanupStore({ requests: [], codes: [], tokens: [], snapshots: [], backups, plans })
+    const out = await runDcsnCleanup({ drops: memDropRepo(), files, store }, now, 90)
+    expect(out).toMatchObject({ schemaBackups: 1, schemaPlans: 5, failed: 0 })
+    expect(backups).toHaveLength(2)
+    expect(plans.map(p => p.id)).toEqual(['p-live', 'p-executed-recent', 'p-failed-recent'])
+  })
+
   it('某一步失敗不會讓其他步驟停下來', async () => {
     const dropsRepo = memDropRepo()
     const store = memCleanupStore({ requests: [], codes: [], tokens: [], snapshots: [] })

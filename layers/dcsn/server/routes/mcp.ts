@@ -27,7 +27,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const user = { sub: identity.sub, name: identity.name }
-  const server = buildMcpServer(buildMcpContext(dcsnDepsOf(event, { ...user, loginAt: Date.now() }), user))
+  const server = buildMcpServer(buildMcpContext(dcsnDepsOf(event, { ...user, loginAt: Date.now() }), user, { origin: publicOriginOf(event) }))
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   event.node.res.on('close', () => {
     void transport.close()

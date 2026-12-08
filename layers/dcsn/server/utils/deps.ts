@@ -13,17 +13,28 @@ import OauthToken from '../models/OauthToken'
 import MediaDrop from '../models/MediaDrop'
 import DraftMark from '../models/DraftMark'
 import ContentSnapshot from '../models/ContentSnapshot'
+import SchemaPlan from '../models/SchemaPlan'
+import SchemaBackup from '../models/SchemaBackup'
 import type { DraftMarkDoc, DraftMarkRepo, SnapshotDoc, SnapshotRepo } from './content'
 import type { AuthzAudit } from './oauth/authorize'
 import type { ClientDoc } from './oauth/clients'
 import type { CodeDoc, OauthRepo, RequestDoc, TokenDoc } from './oauth/token'
-import type { CleanupStore } from './cleanup'
+import { UNEXECUTED_PLAN_STATUSES, type CleanupStore } from './cleanup'
 import { fsDropFiles, type DropDoc, type DropFiles, type DropRepo } from './media'
+import type { SchemaBackupDoc, SchemaBackupRepo, SchemaPlanDoc, SchemaPlanRepo } from './schemaPlans'
 import { dcsnSecretKey } from './secret'
 import { verifyLoginWith, type SiteDoc, type SiteInsert, type SiteRepo, type SitesDeps } from './sites'
 
-/** 站台依賴，加上內容寫入用的草稿標記與快照儲存層；之後的計畫等 service 依賴加在這裡。 */
-export type DcsnDeps = SitesDeps & { marks: DraftMarkRepo, snapshots: SnapshotRepo, drops: DropRepo, files: DropFiles }
+/** 站台依賴，加上內容寫入用的草稿標記與快照、上傳區、schema 計畫與備份的儲存層。now 只給測試注入時間（schema 計畫的期限）。 */
+export type DcsnDeps = SitesDeps & {
+  marks: DraftMarkRepo
+  snapshots: SnapshotRepo
+  drops: DropRepo
+  files: DropFiles
+  plans: SchemaPlanRepo
+  backups: SchemaBackupRepo
+  now?: () => Date
+}
 
 function toDoc(r: any): SiteDoc {
   return {
@@ -158,7 +169,73 @@ export function mongoDropRepo(): DropRepo {
   }
 }
 
-/** 每日清理要刪的 OAuth 資料與過期快照。 */
+const planOf = (r: any): SchemaPlanDoc => ({
+  id: String(r._id), planId: r.planId, siteId: r.siteId, kind: r.kind, contentId: r.contentId,
+  changes: r.changes ?? null, taxonomy: r.taxonomy ?? null, beforeHash: r.beforeHash, after: r.after, meta: r.meta ?? null,
+  summary: r.summary, affected: r.affected, proposer: { sub: r.proposer?.sub ?? '', name: r.proposer?.name ?? '' },
+  status: r.status, approvedAt: r.approvedAt ?? null, executedAt: r.executedAt ?? null, backupId: r.backupId ?? null,
+  error: r.error ?? null, createdAt: r.createdAt, expiresAt: r.expiresAt,
+})
+
+export function mongoSchemaPlanRepo(): SchemaPlanRepo {
+  return {
+    async insert(doc) {
+      await connectDb()
+      try {
+        return planOf((await SchemaPlan.create(doc)).toObject())
+      } catch (e) {
+        if ((e as { code?: number })?.code === 11000) return null // planId 撞號，呼叫端重新產生
+        throw e
+      }
+    },
+    async findByPlanId(planId) {
+      await connectDb()
+      const r = await SchemaPlan.findOne({ planId: String(planId) }).lean()
+      return r ? planOf(r) : null
+    },
+    // 條件式 findOneAndUpdate：狀態轉換是原子的（同一個計畫不會被執行兩次）
+    async transition(planId, from, patch, notExpiredAt) {
+      await connectDb()
+      const r = await SchemaPlan.findOneAndUpdate(
+        { planId: String(planId), status: { $in: from }, ...(notExpiredAt ? { expiresAt: { $gt: notExpiredAt } } : {}) },
+        { $set: patch },
+        { new: true },
+      ).lean()
+      return r ? planOf(r) : null
+    },
+  }
+}
+
+const backupOf = (r: any): SchemaBackupDoc => ({
+  id: String(r._id), siteId: r.siteId, kind: r.kind, contentId: r.contentId, schema: r.schemaBody, meta: r.meta ?? null,
+  reason: r.reason, actor: { sub: r.actor?.sub ?? '', name: r.actor?.name ?? '' }, createdAt: r.createdAt,
+})
+
+export function mongoSchemaBackupRepo(): SchemaBackupRepo {
+  return {
+    async insert(doc) {
+      await connectDb()
+      const { schema, ...rest } = doc
+      return backupOf((await SchemaBackup.create({ ...rest, schemaBody: schema })).toObject())
+    },
+    async findById(id) {
+      if (!mongoose.isValidObjectId(id)) return null
+      await connectDb()
+      const r = await SchemaBackup.findById(id).lean()
+      return r ? backupOf(r) : null
+    },
+    async listRecent({ siteId, limit }) {
+      await connectDb()
+      const rows = await SchemaBackup.find(siteId ? { siteId } : {}).select('-schemaBody -meta').sort({ createdAt: -1 }).limit(limit).lean()
+      return rows.map((r) => {
+        const { schema: _s, meta: _m, ...rest } = backupOf(r)
+        return rest
+      })
+    },
+  }
+}
+
+/** 每日清理要刪的 OAuth 資料、過期快照、schema 備份與計畫。 */
 export function mongoCleanupStore(): CleanupStore {
   return {
     async deleteExpiredOauthRequests(now) {
@@ -184,6 +261,20 @@ export function mongoCleanupStore(): CleanupStore {
       await connectDb()
       return (await ContentSnapshot.deleteMany({ createdAt: { $lt: cutoff } })).deletedCount ?? 0
     },
+    async deleteSchemaBackupsBefore(cutoff) {
+      await connectDb()
+      return (await SchemaBackup.deleteMany({ createdAt: { $lt: cutoff } })).deletedCount ?? 0
+    },
+    async deleteStaleSchemaPlans(c) {
+      await connectDb()
+      const r = await SchemaPlan.deleteMany({
+        $or: [
+          { status: { $in: UNEXECUTED_PLAN_STATUSES }, expiresAt: { $lt: c.unexecutedExpiredBefore } },
+          { status: { $nin: UNEXECUTED_PLAN_STATUSES }, createdAt: { $lt: c.finishedBefore } },
+        ],
+      })
+      return r.deletedCount ?? 0
+    },
   }
 }
 
@@ -195,6 +286,8 @@ export function dcsnDepsOf(event: H3Event, user: ConsoleUser): DcsnDeps {
     snapshots: mongoSnapshotRepo(),
     drops: mongoDropRepo(),
     files: fsDropFiles(),
+    plans: mongoSchemaPlanRepo(),
+    backups: mongoSchemaBackupRepo(),
     audit: recordAudit,
     ensureAuditStore,
     actor: { sub: user.sub, name: user.name },

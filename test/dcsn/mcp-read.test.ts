@@ -64,10 +64,10 @@ const call = (name: string, args: Record<string, unknown>) =>
 const json = (r: Awaited<ReturnType<typeof call>>) => JSON.parse(r.content[0]!.text)
 
 describe('MCP 唯讀工具', () => {
-  it('listTools 的唯讀工具有六個，每個都有中文 description', async () => {
+  it('listTools 的唯讀工具有七個（含 schema 計畫的 get_plan），每個都有中文 description', async () => {
     const { tools: all } = await client.listTools()
     const tools = all.filter(t => t.annotations?.readOnlyHint)
-    expect(tools.map(t => t.name).sort()).toEqual(['get_schema', 'list_categories', 'list_media', 'list_sites', 'read_content', 'site_overview'])
+    expect(tools.map(t => t.name).sort()).toEqual(['get_plan', 'get_schema', 'list_categories', 'list_media', 'list_sites', 'read_content', 'site_overview'])
     for (const t of tools) expect(t.description).toMatch(/[一-鿿]/)
   })
 

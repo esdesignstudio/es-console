@@ -3,7 +3,8 @@ import type { SiteDoc, SiteRepo } from '../../layers/dcsn/server/utils/sites'
 import type { ClientDoc } from '../../layers/dcsn/server/utils/oauth/clients'
 import type { DraftKey, DraftMarkDoc, DraftMarkRepo, SnapshotDoc, SnapshotRepo } from '../../layers/dcsn/server/utils/content'
 import type { DropDoc, DropRepo } from '../../layers/dcsn/server/utils/media'
-import type { CleanupStore } from '../../layers/dcsn/server/utils/cleanup'
+import { UNEXECUTED_PLAN_STATUSES, type CleanupStore } from '../../layers/dcsn/server/utils/cleanup'
+import type { SchemaBackupDoc, SchemaBackupRepo, SchemaPlanDoc, SchemaPlanRepo } from '../../layers/dcsn/server/utils/schemaPlans'
 import type { CodeDoc, OauthRepo, RequestDoc, TokenDoc } from '../../layers/dcsn/server/utils/oauth/token'
 
 export interface MemRepo<T extends { id: string }> {
@@ -158,8 +159,37 @@ export function memDropRepo(opts: { collide?: number } = {}): DropRepo & { rows:
   return repo
 }
 
+/** schema 計畫的記憶體版。transition 在第一個 await 之前就完成檢查與寫入，等同原子操作。 */
+export function memSchemaPlanRepo(): SchemaPlanRepo & { rows: SchemaPlanDoc[] } {
+  const m = createMemRepo<SchemaPlanDoc>('plan')
+  return {
+    rows: m.rows,
+    insert: async doc => (m.find(r => r.planId === doc.planId) ? null : m.insert(structuredClone(doc))),
+    findByPlanId: async planId => m.find(r => r.planId === planId),
+    transition: async (planId, from, patch, notExpiredAt) => {
+      const r = m.find(x => x.planId === planId && from.includes(x.status) && (!notExpiredAt || x.expiresAt > notExpiredAt))
+      return r ? m.update(r.id, patch) : null
+    },
+  }
+}
+
+export function memSchemaBackupRepo(): SchemaBackupRepo & { rows: SchemaBackupDoc[] } {
+  const m = createMemRepo<SchemaBackupDoc>('bak')
+  return {
+    rows: m.rows,
+    insert: async doc => m.insert(structuredClone(doc)),
+    findById: async id => m.find(r => r.id === id),
+    listRecent: async ({ siteId, limit }) => m.filter(r => !siteId || r.siteId === siteId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limit)
+      .map(({ schema: _s, meta: _m, ...rest }) => rest),
+  }
+}
+
 /** 清理用儲存層的記憶體版：直接刪掉傳進來的各列陣列（可以是 memOauthRepo 的 requestRows 等）。 */
-export function memCleanupStore(rows: { requests: { expiresAt: Date }[], codes: { expiresAt: Date }[], tokens: { kind: string, expiresAt: Date, revokedAt: Date | null }[], snapshots: { createdAt: Date }[] }): CleanupStore {
+export function memCleanupStore(rows: {
+  requests: { expiresAt: Date }[], codes: { expiresAt: Date }[], tokens: { kind: string, expiresAt: Date, revokedAt: Date | null }[], snapshots: { createdAt: Date }[]
+  backups?: { createdAt: Date }[], plans?: { status: SchemaPlanDoc['status'], createdAt: Date, expiresAt: Date }[]
+}): CleanupStore {
   const purge = <T>(arr: T[], pred: (x: T) => boolean) => {
     let n = 0
     for (let i = arr.length - 1; i >= 0; i--) if (pred(arr[i]!)) { arr.splice(i, 1); n++ }
@@ -172,5 +202,9 @@ export function memCleanupStore(rows: { requests: { expiresAt: Date }[], codes: 
       ? t.expiresAt < c.accessExpiredBefore
       : t.expiresAt < c.refreshExpiredBefore || (t.revokedAt !== null && t.revokedAt < c.refreshRevokedBefore)),
     deleteSnapshotsBefore: async cutoff => purge(rows.snapshots, s => s.createdAt < cutoff),
+    deleteSchemaBackupsBefore: async cutoff => purge(rows.backups ?? [], b => b.createdAt < cutoff),
+    deleteStaleSchemaPlans: async c => purge(rows.plans ?? [], p => UNEXECUTED_PLAN_STATUSES.includes(p.status)
+      ? p.expiresAt < c.unexecutedExpiredBefore
+      : p.createdAt < c.finishedBefore),
   }
 }

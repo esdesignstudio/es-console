@@ -26,7 +26,7 @@ function nameOf(v: unknown): string {
 
 interface Lang { label: string, value: string }
 
-async function languagesOf(session: DcsnSession): Promise<{ defaultLanguage: string, list: Lang[] }> {
+export async function languagesOf(session: DcsnSession): Promise<{ defaultLanguage: string, list: Lang[] }> {
   const j = (await cmsCall(session, 'GET', '/dcsn/settings/language')).json
   const o = isObj(j) ? j : {}
   const list = (Array.isArray(o.list) ? o.list : [])

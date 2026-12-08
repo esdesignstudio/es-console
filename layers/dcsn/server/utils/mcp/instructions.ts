@@ -22,6 +22,7 @@ export const SERVER_INSTRUCTIONS = `你正在協助 PM 管理「臘腸狗」後�
 
 【改 schema（欄位、區塊結構）】
 - 改結構跟改內容是兩回事，影響整個站台。你只能提出計畫，由 PM 到 console 核准後才會執行；console 只能在公司網路開。不要在上稿途中順手改結構。
+- 流程：propose_schema_change（新分類用 propose_taxonomy）→ 把回傳的核准連結交給 PM → PM 說已核准後才呼叫 execute_plan。計畫 30 分鐘內有效；用 get_plan 查狀態。
 
 【回報】
 - 每次做完都告訴 PM：改了哪一站、哪一筆、存成草稿還是已發布，以及哪些地方需要人工核對。

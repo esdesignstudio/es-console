@@ -5,6 +5,7 @@ import type { McpContext } from './context'
 import { SERVER_INSTRUCTIONS, SPLIT_PROMPT, UPLOAD_PROMPT } from './instructions'
 import { registerMediaTools } from './tools/media'
 import { registerReadTools } from './tools/read'
+import { registerSchemaTools } from './tools/schema'
 import { registerWriteTools } from './tools/write'
 
 const userText = (text: string) => ({ messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }] })
@@ -14,6 +15,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
   registerReadTools(server, ctx)
   registerWriteTools(server, ctx)
   registerMediaTools(server, ctx)
+  registerSchemaTools(server, ctx)
 
   server.registerPrompt('upload-content', {
     title: '上稿',

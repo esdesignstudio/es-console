@@ -46,6 +46,9 @@ export interface FakeOpts extends Partial<Omit<FakeState, 'users'>> {
   routes?: Record<string, FakeHandler>
 }
 
+/** 壞掉的 POST 污染後的 schema：之後 GET 回 400。 */
+export const POLLUTED = Symbol('polluted')
+
 const LOCK_AFTER = 5
 const LOCK_MS = 30 * 60_000
 
@@ -135,6 +138,7 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
     'GET /dcsn/getcontentlist': authed((_r, ctx) => ctx.send(200, state.contentList)),
     'GET /dcsn/schema/:type/:id': authed((req, ctx) => {
       const s = state.schemas[`${req.params.type}/${req.params.id}`]
+      if (s === POLLUTED) return ctx.send(400, { error: 'unexpected end of JSON input' })
       return s === undefined ? ctx.send(404, { error: 'not_found' }) : ctx.send(200, s)
     }),
     'GET /dcsn/single/:id': authed((req, ctx) => {
@@ -142,8 +146,10 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
       return s === undefined ? ctx.send(404, { error: 'not_found' }) : ctx.send(200, s)
     }),
     'GET /dcsn/collection/:id': authed((req, ctx) => {
-      const all = state.collections[req.params.id!]
-      if (!all) return ctx.send(404, { error: 'not_found' })
+      const raw = state.collections[req.params.id!]
+      if (!raw) return ctx.send(404, { error: 'not_found' })
+      // 條目有 language 時才依 lang 篩（schema 計畫的 meta 重建會逐語系讀第一筆）
+      const all = raw.filter(i => (i as { language?: unknown }).language === undefined || (i as { language?: unknown }).language === req.query.lang)
       const limit = Number(req.query.limit ?? 50)
       const page = Number(req.query.page ?? 1)
       const data: Record<string, unknown> = { contentList: all.slice((page - 1) * limit, page * limit) }
@@ -264,7 +270,52 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
       return ctx.send(201, { data: { id } })
     }),
   }
-  const routes = Object.entries({ ...builtin, ...reads, ...writes, ...media, ...(opts.routes ?? {}) }).map(([k, h]) => ({ ...compile(k), h }))
+  // schema 寫入（Task 12）。形狀依 schema-fields.md：
+  //  - POST /dcsn/schema/{type}/{id} 是整份覆蓋、逐字原樣存入；body 要 {schema, meta}，成功回 {"message":"Schema saved successfully"}。
+  //  - 漏 wrapper、漏 meta 或空 body → 500，而且污染既有 schema（之後 GET 回 400 unexpected end of JSON input）。
+  //  - category 註冊後出現在 getcontentlist 的 category 區（meta.related 是綁定的集合）；single／collection 的 meta 會改掉 getcontentlist 的名稱等欄位。
+  //  - state.schemaCorruptNext = n：接下來 n 次 POST 存進去的 schema 少一個欄位（模擬寫壞）。
+  const upsertEntry = (type: string, meta: Record<string, unknown>) => {
+    const list = state.contentList as unknown
+    const entry = { id: meta.id, name: meta.name, icon: meta.icon, display_fields: meta.display_fields, ...(type === 'category' ? { related: meta.related } : {}) }
+    if (Array.isArray(list)) {
+      const i = list.findIndex(e => (e as { id?: unknown, type?: unknown }).id === meta.id && (e as { type?: unknown }).type === type)
+      if (i >= 0) list[i] = { ...(list[i] as object), ...entry }
+      else list.push({ ...entry, type })
+      return
+    }
+    const obj = (list && typeof list === 'object' ? list : (state.contentList = {} as unknown as unknown[])) as Record<string, unknown[]>
+    const arr = obj[type] ?? (obj[type] = [])
+    const i = arr.findIndex(e => (e as { id?: unknown }).id === meta.id)
+    if (i >= 0) arr[i] = { ...(arr[i] as object), ...entry }
+    else arr.push(entry)
+  }
+  const dropOneField = (schema: unknown) => {
+    const s = schema as { article?: unknown }
+    const list = Array.isArray(s.article) ? s.article : (s.article as { blocks?: unknown[] } | undefined)?.blocks
+    const block = (list ?? []).find(b => ((b as { fields?: unknown[] }).fields?.length ?? 0) > 0) as { fields: unknown[] } | undefined
+    block?.fields.pop()
+  }
+  const schemaWrites: Record<string, FakeHandler> = {
+    'POST /dcsn/schema/:type/:id': authed((req, ctx) => {
+      const key = `${req.params.type}/${req.params.id}`
+      const b = req.body as { schema?: unknown, meta?: unknown } | null | undefined
+      const meta = b?.meta as Record<string, unknown> | undefined
+      if (!b || typeof b !== 'object' || !b.schema || typeof b.schema !== 'object' || !meta || typeof meta !== 'object') {
+        state.schemas[key] = POLLUTED
+        return ctx.send(500, { error: 'internal server error' })
+      }
+      const stored = structuredClone(b.schema)
+      if (typeof state.schemaCorruptNext === 'number' && state.schemaCorruptNext > 0) {
+        state.schemaCorruptNext -= 1
+        dropOneField(stored)
+      }
+      state.schemas[key] = stored
+      upsertEntry(req.params.type!, meta)
+      return ctx.send(200, { message: 'Schema saved successfully' })
+    }),
+  }
+  const routes = Object.entries({ ...builtin, ...reads, ...writes, ...media, ...schemaWrites, ...(opts.routes ?? {}) }).map(([k, h]) => ({ ...compile(k), h }))
 
   const server = createServer(async (rq: IncomingMessage, rs: ServerResponse) => {
     const chunks: Buffer[] = []

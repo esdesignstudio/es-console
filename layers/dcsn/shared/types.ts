@@ -51,3 +51,63 @@ export interface DropView {
   size: number
   expiresAt: string
 }
+
+export type SchemaPlanKind = 'single' | 'collection' | 'category'
+/** executing：執行中（核准 → 執行的轉換用條件式更新，避免同一個計畫被執行兩次）。 */
+export type SchemaPlanStatus = 'proposed' | 'approved' | 'rejected' | 'executing' | 'executed' | 'failed'
+
+/** schema 改動摘要（同 schemaOps 的 ChangeSummary）。addedKeys 格式：`article.hero`（區塊）、`article.hero.subtitle`（欄位）。 */
+export interface SchemaChangeSummary {
+  addedKeys: string[]
+  blockFieldCounts: { location: string, blockKey: string, before: number, after: number }[]
+  reorders: { location: string, blockKey?: string, before: string[], after: string[] }[]
+}
+
+/** 受影響的頁面：single 是這一頁（1）；collection 是集合總筆數（後台沒給時 null）；新 taxonomy 為 null。 */
+export interface SchemaPlanAffected { pages: number | null, note: string }
+
+export interface TaxonomyPlanInput {
+  categoryId: string
+  name: unknown
+  related: string[]
+  cloneFrom: string
+  maxSelectable: number
+  layer: number
+}
+
+/** 核准頁要顯示的計畫（不含 schema 本體）。日期是 ISO 字串。 */
+export interface SchemaPlanView {
+  planId: string
+  site: { id: string, key: string, name: string, env: DcsnEnv } | null
+  kind: SchemaPlanKind
+  contentId: string
+  status: SchemaPlanStatus
+  summary: SchemaChangeSummary
+  affected: SchemaPlanAffected
+  taxonomy: TaxonomyPlanInput | null
+  proposer: { name: string }
+  isProposer: boolean
+  canApprove: boolean
+  canReject: boolean
+  /** 不能核准的原因；可以核准時為 null。 */
+  blockedReason: string | null
+  createdAt: string
+  expiresAt: string
+  approvedAt: string | null
+  executedAt: string | null
+  backupId: string | null
+  error: string | null
+}
+
+/** schema 備份清單的一列（不含 schema 本體）。 */
+export interface SchemaBackupView {
+  id: string
+  siteId: string
+  siteKey: string
+  siteName: string
+  kind: SchemaPlanKind
+  contentId: string
+  reason: string
+  actorName: string
+  createdAt: string
+}
