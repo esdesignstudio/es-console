@@ -116,7 +116,42 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
       return ctx.send(200, { username: req.user.username, name: req.user.user.name ?? req.user.username, role: req.user.user.role })
     },
   }
-  const routes = Object.entries({ ...builtin, ...(opts.routes ?? {}) }).map(([k, h]) => ({ ...compile(k), h }))
+  // 讀取類 API（Task 8）：資料來自 state，沒登入一律 401；測試可用 opts.routes 蓋掉。
+  const authed = (h: FakeHandler): FakeHandler => (req, ctx) => (req.user ? h(req, ctx) : ctx.send(401, { error: 'unauthorized' }))
+  const reads: Record<string, FakeHandler> = {
+    'GET /dcsn/settings/language': authed((_r, ctx) => ctx.send(200, state.languages)),
+    'GET /dcsn/getcontentlist': authed((_r, ctx) => ctx.send(200, state.contentList)),
+    'GET /dcsn/schema/:type/:id': authed((req, ctx) => {
+      const s = state.schemas[`${req.params.type}/${req.params.id}`]
+      return s === undefined ? ctx.send(404, { error: 'not_found' }) : ctx.send(200, s)
+    }),
+    'GET /dcsn/single/:id': authed((req, ctx) => {
+      const s = state.singles[`${req.params.id}/${req.query.lang ?? ''}`]
+      return s === undefined ? ctx.send(404, { error: 'not_found' }) : ctx.send(200, s)
+    }),
+    'GET /dcsn/collection/:id': authed((req, ctx) => {
+      const all = state.collections[req.params.id!]
+      if (!all) return ctx.send(404, { error: 'not_found' })
+      const limit = Number(req.query.limit ?? 50)
+      const page = Number(req.query.page ?? 1)
+      const data: Record<string, unknown> = { contentList: all.slice((page - 1) * limit, page * limit) }
+      if (state.collectionTotals === 'null') data.total = null
+      else if (state.collectionTotals !== false) data.total = all.length
+      return ctx.send(200, { data })
+    }),
+    'GET /dcsn/collection/:id/:itemId': authed((req, ctx) => {
+      const item = (state.collections[req.params.id!] ?? []).find(i => (i as { id?: string }).id === req.params.itemId)
+      return item ? ctx.send(200, item) : ctx.send(404, { error: 'not_found' })
+    }),
+    'GET /dcsn/media': authed((req, ctx) => {
+      if (!req.query.page || !req.query.limit) return ctx.send(400, { error: 'error.parameters_fail' })
+      const limit = Number(req.query.limit)
+      const page = Number(req.query.page)
+      return ctx.send(200, { currentPage: page, metaList: state.media.slice((page - 1) * limit, page * limit), total: state.media.length, totalPages: Math.ceil(state.media.length / limit) })
+    }),
+    'GET /dcsn/category/:categoryId/:type/tree': authed((_r, ctx) => ctx.send(200, state.categories)),
+  }
+  const routes = Object.entries({ ...builtin, ...reads, ...(opts.routes ?? {}) }).map(([k, h]) => ({ ...compile(k), h }))
 
   const server = createServer(async (rq: IncomingMessage, rs: ServerResponse) => {
     const chunks: Buffer[] = []
