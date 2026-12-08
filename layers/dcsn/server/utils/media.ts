@@ -107,6 +107,8 @@ function fetchOnce(url: URL, deadline: number): Promise<Hop> {
       path: url.pathname + url.search,
       headers: { 'User-Agent': 'es-console-dcsn/1.0', 'Accept': 'image/*,application/pdf;q=0.9' },
       lookup: publicOnlyLookup as never,
+      // 不共用 globalAgent 的 keep-alive 連線池：每個請求都重新經過 publicOnlyLookup（跟 figmaCapture/images.ts 一致）
+      agent: false,
     }, (res) => {
       const status = res.statusCode ?? 0
       if (status >= 300 && status < 400) {

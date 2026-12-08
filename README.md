@@ -166,7 +166,7 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 - 環境變數見上表（`DCSN_MCP_ENABLED`、`NUXT_DCSN_SECRET_KEY`、`NUXT_DCSN_RETENTION_DAYS`）。`NUXT_DCSN_SECRET_KEY` 用 `openssl rand -hex 32` 產生，只放主機 `.env`，不貼進聊天或文件。
 - 管理員角色判斷：`layers/dcsn/server/utils/sites.ts` 的 `DCSN_ADMIN_ROLES`，目前只有 `admin`，實測後依實際角色字串補上（見實測清單第 1 項）。
 - nginx：`deploy/nginx-console.conf` 已加上三組 `limit_req_zone` 與五個 location。**主機上的檔案已被 certbot 改過，不要整份覆蓋**，只把新的 `limit_req_zone`（server 外）與 location（加進 `listen 443` 的 server）手動加進去，`nginx -t` 通過後再 reload。
-  - 對外開放：`/mcp`（20r/s、讀取逾時 120 秒）、`/.well-known/oauth-*`、`/oauth/token`（每分鐘 30 次）、`/oauth/register`（每分鐘 5 次）。
+  - 對外開放：`/mcp`（20r/s、讀取逾時 120 秒、`client_max_body_size 10m`）、`/.well-known/oauth-*`、`/oauth/token`（每分鐘 30 次）、`/oauth/register`（每分鐘 5 次）。
   - 白名單內：`/oauth/authorize`（授權頁）、`/dcsn/*`、`/api/dcsn/*`。`/api/dcsn/drops` 單獨一段，`client_max_body_size 201m`（10 檔 × 20MB）。
 - 上線前對 `/mcp` 的白名單外驗證：`/mcp` 沒帶 token 應回 401（不是 403）；`/oauth/authorize`、`/dcsn/sites`、`/api/dcsn/sites` 應回 403。
 
