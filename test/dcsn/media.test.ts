@@ -12,7 +12,7 @@ import { buildMcpServer } from '../../layers/dcsn/server/utils/mcp/server'
 import { encryptSecret } from '../../layers/dcsn/server/utils/secret'
 import { dropDcsnSession, getDcsnSession } from '../../layers/dcsn/server/utils/session'
 import { siteCredentials } from '../../layers/dcsn/server/utils/sites'
-import { findUnsafeSvg } from '../../layers/dcsn/server/utils/svgSafety'
+import { findUnsafeSvg, MAX_SVG_BYTES } from '../../layers/dcsn/server/utils/svgSafety'
 import { createDrops, fetchPublicImage, fsDropFiles, listMyDrops, sniffMediaType, uploadToDcsn, type DropDeps } from '../../layers/dcsn/server/utils/media'
 import { runDcsnCleanup } from '../../layers/dcsn/server/utils/cleanup'
 import type { DcsnDeps } from '../../layers/dcsn/server/utils/deps'
@@ -306,9 +306,53 @@ describe('SVG 安全檢查（白名單解析）', () => {
     bad(svg('<style><![CDATA[ rect { background: url(//evil) } ]]></style>'), /url\(\)/)
     bad(svg('<rect style="width:expression(alert(1))"/>'), /expression/)
     bad(svg('<rect style="x:javascript:alert(1)"/>'), /javascript/)
-    bad(svg('<rect style="fill:u\\72l(https://evil)"/>'), /跳脫/)
+    bad(svg('<rect style="fill:u\\72l(https://evil)"/>'), /url\(\)/)
     bad(svg('<rect style="fill:url(https://evil"/>'), /url\(\)/)
     expect(findUnsafeSvg(svg('<rect style="fill:url(#g);clip-path:url( \'#c\' )"/>'))).toBeNull()
+  })
+  it('CSS 跳脫：呈現屬性與 style 先解跳脫再檢查（\hex、\字元、\換行）；原文沒有 url( 也一樣', () => {
+    bad(svg('<rect fill="\\75 rl(https://evil/a)"/>'), /fill.*url\(\)/)
+    bad(svg('<rect fill="\\000075rl(https://evil/a)"/>'), /url\(\)/)
+    bad(svg('<rect stroke="u\\r\\l(//evil)"/>'), /url\(\)/)
+    bad(svg('<rect style="fill:\\75\\72\\6c(https://evil)"/>'), /url\(\)/)
+    bad(svg('<rect style="x:\\6a avascript:1"/>'), /javascript/)
+    bad(svg('<style>@\\69mport "https://evil/a.css";</style>'), /@import/)
+    bad(svg('<rect style="fill:url(\\27 https://evil\\27 )"/>'), /url\(\)/)
+    expect(findUnsafeSvg(svg('<rect fill="url(#g)" style="font-family:\\5FAE\\8EDF\\6B63\\9ED1\\9AD4"/>'))).toBeNull() // 中文字型名用跳脫
+    expect(findUnsafeSvg(svg('<g data-name="Expression 圖層 javascript"/>', ' id="behavior"'))).toBeNull() // 識別類屬性不當 CSS
+  })
+  it('<style> 以整個元素的文字檢查；<style> 裡面不能有元素（巢狀 <style/> 清不掉外層內容）', () => {
+    bad(svg('<style>@import url(https://evil/a.css);<style/></style>'), /<style> 裡面不能有元素/)
+    bad(svg('<style>rect{fill:url(<![CDATA[https://evil]]>)}</style>'), /url\(\)/) // 文字與 CDATA 分段也一起檢查
+    bad(svg('<style>rect{fill:url(#a)}<!-- x --> g{fill:url(https://evil)}</style>'), /url\(\)/)
+    expect(findUnsafeSvg(svg('<style/>'))).toBeNull()
+  })
+  it('DoS 防護：大小、深度、元素數上限，病態 CSS 都在 1 秒內處理完', () => {
+    const timed = (doc: string | Buffer) => {
+      const t = performance.now()
+      const r = findUnsafeSvg(Buffer.isBuffer(doc) ? doc : Buffer.from(doc))
+      const ms = performance.now() - t
+      expect(ms, `${ms.toFixed(0)}ms`).toBeLessThan(1000)
+      return r
+    }
+    const open = `<svg ${NS}>`
+    // style 屬性重複 url( 約 128KB（審查實測原本要 10.7 秒）
+    expect(timed(`${open}<rect style="${'url('.repeat(32000)}"/></svg>`)).toMatch(/url\(\)/)
+    expect(timed(`${open}<rect style="${'url(\''.repeat(32000)}"/></svg>`)).toMatch(/url\(\)/)
+    expect(timed(`${open}<rect fill="${'url( '.repeat(32000)}"/></svg>`)).toMatch(/url\(\)/)
+    // <style> 版本（原本超過 2 分鐘）
+    expect(timed(`${open}<style>${'url('.repeat(32000)}</style></svg>`)).toMatch(/url\(\)/)
+    expect(timed(`${open}<style>${'url(#a) '.repeat(200000)}</style></svg>`)).toBeNull() // 1.6MB 合法 url 線性通過
+    expect(timed(`${open}<style>${'\\75 '.repeat(100000)}</style></svg>`)).toBeNull()
+    // <g> 巢狀 20000 層（原本 1.18 秒）與 200000 層（原本超過 110 秒）
+    expect(timed(open + '<g>'.repeat(20000) + '</g>'.repeat(20000) + '</svg>')).toMatch(/巢狀超過 256 層/)
+    expect(timed(open + '<g>'.repeat(200000) + '</g>'.repeat(200000) + '</svg>')).toMatch(/巢狀超過 256 層/)
+    expect(timed(open + '<g>'.repeat(255) + '</g>'.repeat(255) + '</svg>')).toBeNull() // 剛好 256 層（含 svg）可以
+    expect(timed(open + '<g/>'.repeat(60000) + '</svg>')).toMatch(/元素超過 50000 個/)
+    // 5MB 上限在解析前檢查
+    expect(MAX_SVG_BYTES).toBe(5 * 1024 * 1024)
+    expect(timed(Buffer.concat([Buffer.from(open + '<path d="'), Buffer.alloc(MAX_SVG_BYTES, 0x31), Buffer.from('"/></svg>')]))).toMatch(/超過 5MB/)
+    expect(timed(open + '<path d="' + 'M0 0L1 1'.repeat(500_000) + '"/></svg>')).toBeNull() // 約 4MB 的正常路徑
   })
   it('DOCTYPE／ENTITY、xml-stylesheet 等 processing instruction、非 UTF-8 編碼、不是合法 XML 都擋', () => {
     bad('<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY j "javascript:">]><svg xmlns="http://www.w3.org/2000/svg"><use href="&j;x"/></svg>', /DOCTYPE/)

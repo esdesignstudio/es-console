@@ -67,6 +67,9 @@ const ATTRS = new Set([
 /** data-*、aria-* 沒有行為，Figma／設計工具偶爾會帶。 */
 const isFreeAttr = (local: string) => /^(?:data|aria)-[a-z0-9_.-]+$/i.test(local)
 
+/** 不經過 CSS 解析的屬性（識別、語系、條件判斷）。 */
+const NON_CSS_ATTRS = new Set(['id', 'class', 'lang', 'role', 'version', 'baseProfile', 'requiredFeatures', 'requiredExtensions', 'systemLanguage'])
+
 /** 同檔片段 #id */
 const FRAGMENT = /^#[A-Za-z_][\w.:-]*$/
 /** <image> 可以內嵌點陣圖（Figma 匯出常見）：只收這四種 base64 的 data URI；不收 data:image/svg+xml 與外部網址。 */
@@ -75,18 +78,80 @@ const RASTER_DATA_URI = /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/
 class Reject extends Error {}
 const reject = (reason: string): never => { throw new Reject(reason) }
 
-/** CSS 檢查（style 屬性與 <style> 內容）：url() 只能指向同檔 #id；@import、expression、javascript:、behavior、-moz-binding、反斜線跳脫一律拒收。 */
-function checkCss(css: string, where: string): void {
-  if (css.includes('\\')) reject(`${where}含有 CSS 跳脫字元（\\），無法確認安全`)
-  if (/@import/i.test(css)) reject(`${where}含有 @import（會載入外部樣式）`)
-  if (/expression\s*\(/i.test(css)) reject(`${where}含有 expression()`)
-  if (/javascript\s*:/i.test(css)) reject(`${where}含有 javascript:`)
-  if (/behavior\s*:|-moz-binding/i.test(css)) reject(`${where}含有 behavior／-moz-binding`)
-  for (const m of css.matchAll(/url\s*\(\s*(['"]?)([^'")]*)\1\s*\)/gi)) {
-    if (!FRAGMENT.test(m[2]!.trim())) reject(`${where}的 url() 指向外部（${m[2]!.trim().slice(0, 60)}），只能指向同一個檔案裡的 #id`)
+/** SVG 單檔上限：解析前就檢查。內嵌點陣圖會讓檔案變大，超過的請轉成 PNG（一般 logo、icon 都在幾十 KB 內）。 */
+export const MAX_SVG_BYTES = 5 * 1024 * 1024
+/** 巢狀深度上限：正常的設計檔很少超過 50 層；不設上限時 saxes 解析深巢狀是 O(depth²)，可以拿來卡住整個程序。 */
+export const MAX_SVG_DEPTH = 256
+/** 元素總數上限（含編輯器命名空間的元素）。 */
+export const MAX_SVG_ELEMENTS = 50_000
+
+/**
+ * 解開 CSS 跳脫（`\75 rl(` → `url(`、`\(` → `(`、`\` 加換行 → 刪掉），讓後面的檢查看的是瀏覽器實際看到的字。
+ * 每個跳脫最多吃 8 個字元，整體線性。
+ */
+function decodeCssEscapes(css: string): string {
+  if (!css.includes('\\')) return css
+  return css.replace(/\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\n\r\f])|([\s\S]))/g, (_m, hex?: string, nl?: string, ch?: string) => {
+    if (hex !== undefined) {
+      const n = Number.parseInt(hex, 16)
+      return n === 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) ? '�' : String.fromCodePoint(n)
+    }
+    if (nl !== undefined) return ''
+    return ch ?? ''
+  })
+}
+
+const isCssSpace = (c: string) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f'
+
+/**
+ * 線性掃描所有 `url(`：每個 url() 的內容只掃一次，沒收尾（找不到引號或右括號）就直接拒收，
+ * 所以不會像 regex 那樣從每個 `url(` 都掃到字串尾（第 2 輪審查 R1 的 O(n²)）。
+ */
+function checkCssUrls(css: string, where: string): void {
+  const lower = css.toLowerCase()
+  let i = 0
+  for (;;) {
+    const at = lower.indexOf('url', i)
+    if (at < 0) return
+    let j = at + 3
+    while (j < css.length && isCssSpace(css[j]!)) j++
+    if (css[j] !== '(') { i = at + 3; continue }
+    j++
+    while (j < css.length && isCssSpace(css[j]!)) j++
+    let value: string
+    const q = css[j]
+    if (q === '"' || q === '\'') {
+      const end = css.indexOf(q, j + 1)
+      if (end < 0) reject(`${where}的 url() 寫法無法辨識（引號沒有收尾）`)
+      value = css.slice(j + 1, end)
+      j = end + 1
+      while (j < css.length && isCssSpace(css[j]!)) j++
+      if (css[j] !== ')') reject(`${where}的 url() 寫法無法辨識`)
+    }
+    else {
+      const start = j
+      while (j < css.length && css[j] !== ')' && !isCssSpace(css[j]!) && css[j] !== '"' && css[j] !== '\'' && css[j] !== '(') j++
+      value = css.slice(start, j)
+      while (j < css.length && isCssSpace(css[j]!)) j++
+      if (css[j] !== ')') reject(`${where}的 url() 寫法無法辨識`)
+    }
+    if (!FRAGMENT.test(value.trim())) reject(`${where}的 url() 指向外部（${value.trim().slice(0, 60)}），只能指向同一個檔案裡的 #id`)
+    i = j + 1
   }
-  // url( 後面接不成對的寫法（例如沒有右括號）上面的 matchAll 抓不到，直接拒收
-  if ((css.match(/url\s*\(/gi) ?? []).length !== [...css.matchAll(/url\s*\(\s*(['"]?)([^'")]*)\1\s*\)/gi)].length) reject(`${where}的 url() 寫法無法辨識`)
+}
+
+/**
+ * CSS 檢查（style 屬性、呈現屬性、<style> 內容）：先解 CSS 跳脫，再檢查。url() 只能指向同檔 #id；
+ * @import、expression、javascript:、behavior、-moz-binding 一律拒收。全部線性時間。
+ */
+function checkCss(raw: string, where: string): void {
+  const css = decodeCssEscapes(raw)
+  const lower = css.toLowerCase()
+  if (lower.includes('@import')) reject(`${where}含有 @import（會載入外部樣式）`)
+  if (lower.includes('expression')) reject(`${where}含有 expression`)
+  if (lower.includes('javascript')) reject(`${where}含有 javascript`)
+  if (lower.includes('behavior') || lower.includes('-moz-binding')) reject(`${where}含有 behavior／-moz-binding`)
+  checkCssUrls(css, where)
 }
 
 function checkAttr(el: string, tag: SaxesTagNS, a: SaxesAttributeNS): void {
@@ -120,8 +185,10 @@ function checkAttr(el: string, tag: SaxesTagNS, a: SaxesAttributeNS): void {
     if (tag.local === 'image' && RASTER_DATA_URI.test(val)) return
     return reject(`<${el}> 的 ${shown} 指向外部或不是同檔的 #id（${val.slice(0, 60)}）`)
   }
-  if (a.local === 'style') return checkCss(v, `<${el}> 的 style 屬性`)
-  if (/url\s*\(/i.test(v)) checkCss(v, `<${el}> 的 ${shown}`)
+  // 識別、說明類屬性不經過 CSS 解析，不用檢查（Illustrator 的 data-name 是圖層名稱，什麼字都可能有）
+  if (NON_CSS_ATTRS.has(a.local) || isFreeAttr(a.local)) return
+  // 其他屬性都當 CSS 檢查（呈現屬性用 CSS 解析，可能吃 CSS 跳脫；不能只在原文含 url( 時才檢查）
+  checkCss(v, a.local === 'style' ? `<${el}> 的 style 屬性` : `<${el}> 的 ${shown}`)
 }
 
 /**
@@ -130,13 +197,15 @@ function checkAttr(el: string, tag: SaxesTagNS, a: SaxesAttributeNS): void {
  * 根元素不是 SVG 命名空間的 svg、元素不在允許清單、屬性不在允許清單（on* 一律不行）、href 不是同檔 #id、CSS 指向外部。
  */
 export function findUnsafeSvg(data: Buffer): string | null {
+  if (data.length > MAX_SVG_BYTES) return `SVG 超過 ${MAX_SVG_BYTES / 1024 / 1024}MB（通常是內嵌了大張圖片）`
   let text = data.toString('utf8')
   if (!Buffer.from(text, 'utf8').equals(data)) return 'SVG 不是有效的 UTF-8 文字'
   text = text.replace(/^﻿/, '')
   const parser = new SaxesParser({ xmlns: true, position: false })
   let depth = 0
+  let count = 0
   let sawRoot = false
-  const styleStack: boolean[] = []
+  let inStyle = false
   let styleText = ''
   try {
     parser.on('error', (e) => { throw new Reject(`SVG 不是合法的 XML（${String(e.message).slice(0, 80)}）`) })
@@ -153,6 +222,11 @@ export function findUnsafeSvg(data: Buffer): string | null {
         if (tag.uri !== NS_SVG || tag.local !== 'svg') reject(`根元素是 <${el}>，不是 SVG 命名空間的 <svg>`)
       }
       depth++
+      count++
+      if (depth > MAX_SVG_DEPTH) reject(`SVG 巢狀超過 ${MAX_SVG_DEPTH} 層`)
+      if (count > MAX_SVG_ELEMENTS) reject(`SVG 元素超過 ${MAX_SVG_ELEMENTS} 個`)
+      // <style> 裡只能有文字；不允許子元素（巢狀 <style/> 會讓外層的內容檢查失準）
+      if (inStyle) reject(`<style> 裡面不能有元素（<${el}>）`)
       if (tag.uri === NS_SVG) {
         if (!SVG_ELEMENTS.has(tag.local)) reject(`SVG 裡有不允許的元素 <${el}>`)
       }
@@ -160,16 +234,22 @@ export function findUnsafeSvg(data: Buffer): string | null {
         reject(`SVG 裡有不允許的元素 <${el}>（命名空間 ${tag.uri || '無'}）`)
       }
       for (const a of Object.values(tag.attributes)) checkAttr(el, tag, a)
-      const isStyle = tag.uri === NS_SVG && tag.local === 'style'
-      styleStack.push(isStyle)
-      if (isStyle) styleText = ''
+      if (tag.uri === NS_SVG && tag.local === 'style') {
+        styleText = ''
+        if (tag.isSelfClosing) checkCss('', '<style> 的內容')
+        else inStyle = true
+      }
     })
-    const onText = (t: string) => { if (styleStack.at(-1)) styleText += t }
+    const onText = (t: string) => { if (inStyle) styleText += t }
     parser.on('text', onText)
     parser.on('cdata', onText)
     parser.on('closetag', () => {
       depth--
-      if (styleStack.pop()) checkCss(styleText, '<style> 的內容')
+      if (inStyle) {
+        // 走到這裡的 closetag 一定是 <style> 自己（裡面有元素時已在 opentag 拒收），整個元素的文字一起檢查
+        inStyle = false
+        checkCss(styleText, '<style> 的內容')
+      }
     })
     parser.write(text).close()
   }
