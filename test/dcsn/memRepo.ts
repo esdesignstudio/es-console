@@ -1,5 +1,7 @@
 // 測試用的記憶體 repo：給 dcsn 各 service 的測試共用（站台、OAuth、快照、計畫……）。
 import type { SiteDoc, SiteRepo } from '../../layers/dcsn/server/utils/sites'
+import type { ClientDoc } from '../../layers/dcsn/server/utils/oauth/clients'
+import type { CodeDoc, OauthRepo, TokenDoc } from '../../layers/dcsn/server/utils/oauth/token'
 
 export interface MemRepo<T extends { id: string }> {
   rows: T[]
@@ -46,5 +48,43 @@ export function memSiteRepo(): SiteRepo & { rows: SiteDoc[] } {
     list: async () => m.filter(),
     insert: async doc => m.insert({ ...doc, createdAt: new Date(), updatedAt: new Date() }),
     update: async (id, patch) => m.update(id, { ...patch, updatedAt: new Date() }),
+  }
+}
+
+/** OAuth 三個 repo 的記憶體版。consume／markRotated 在第一個 await 之前就完成檢查與寫入，等同原子操作。 */
+export function memOauthRepo(): OauthRepo & { clientRows: ClientDoc[], codeRows: CodeDoc[], tokenRows: TokenDoc[] } {
+  const clients = createMemRepo<ClientDoc>('cli')
+  const codes = createMemRepo<CodeDoc>('code')
+  const tokens = createMemRepo<TokenDoc>('tok')
+  return {
+    clientRows: clients.rows,
+    codeRows: codes.rows,
+    tokenRows: tokens.rows,
+    clients: {
+      insert: async doc => clients.insert({ ...doc, createdAt: new Date() }),
+      findByClientId: async clientId => clients.find(r => r.clientId === clientId),
+    },
+    codes: {
+      insert: async doc => codes.insert({ ...doc, usedAt: null }),
+      consume: async (codeHash, now) => {
+        const r = codes.find(c => c.codeHash === codeHash && c.usedAt === null && c.expiresAt > now)
+        return r ? codes.update(r.id, { usedAt: now }) : null
+      },
+    },
+    tokens: {
+      insert: async doc => tokens.insert({ ...doc, createdAt: new Date(), rotatedAt: null, revokedAt: null, lastUsedAt: null }),
+      findByHash: async hash => tokens.find(t => t.hash === hash),
+      markRotated: async (hash, now) => {
+        const r = tokens.find(t => t.hash === hash && t.kind === 'refresh' && t.rotatedAt === null)
+        return r ? tokens.update(r.id, { rotatedAt: now }) : null
+      },
+      revokeGrant: async (grantId, now) => {
+        for (const t of tokens.filter(x => x.grantId === grantId && x.revokedAt === null)) tokens.update(t.id, { revokedAt: now })
+      },
+      touch: async (hash, now) => {
+        const r = tokens.find(t => t.hash === hash)
+        if (r) tokens.update(r.id, { lastUsedAt: now })
+      },
+    },
   }
 }

@@ -6,6 +6,11 @@ import { connectDb } from '../../../../server/utils/db'
 import { ensureAuditStore, recordAudit, requestIp } from '../../../../server/utils/audit'
 import type { ConsoleUser } from '../../../../server/utils/session'
 import DcsnSite from '../models/DcsnSite'
+import OauthClient from '../models/OauthClient'
+import OauthCode from '../models/OauthCode'
+import OauthToken from '../models/OauthToken'
+import type { ClientDoc } from './oauth/clients'
+import type { CodeDoc, OauthRepo, TokenDoc } from './oauth/token'
 import { dcsnSecretKey } from './secret'
 import { verifyLoginWith, type SiteDoc, type SiteInsert, type SiteRepo, type SitesDeps } from './sites'
 
@@ -66,5 +71,77 @@ export function dcsnDepsOf(event: H3Event, user: ConsoleUser): DcsnDeps {
     ip: requestIp(event),
     key,
     verifyLogin: cred => verifyLoginWith(key, cred),
+  }
+}
+
+// ---- OAuth ----
+
+const clientOf = (r: any): ClientDoc => ({ id: String(r._id), clientId: r.clientId, clientName: r.clientName, redirectUris: r.redirectUris, createdAt: r.createdAt })
+const codeOf = (r: any): CodeDoc => ({
+  id: String(r._id), codeHash: r.codeHash, clientId: r.clientId, redirectUri: r.redirectUri, codeChallenge: r.codeChallenge,
+  ...(r.resource ? { resource: r.resource } : {}), sub: r.sub, name: r.name ?? '', grantId: r.grantId, expiresAt: r.expiresAt, usedAt: r.usedAt ?? null,
+})
+const tokenOf = (r: any): TokenDoc => ({
+  id: String(r._id), hash: r.hash, kind: r.kind, grantId: r.grantId, clientId: r.clientId, sub: r.sub, name: r.name ?? '',
+  expiresAt: r.expiresAt, rotatedAt: r.rotatedAt ?? null, revokedAt: r.revokedAt ?? null, lastUsedAt: r.lastUsedAt ?? null, createdAt: r.createdAt,
+})
+
+export function mongoOauthRepo(): OauthRepo {
+  return {
+    clients: {
+      async insert(doc) {
+        await connectDb()
+        return clientOf((await OauthClient.create(doc)).toObject())
+      },
+      async findByClientId(clientId) {
+        await connectDb()
+        const r = await OauthClient.findOne({ clientId }).lean()
+        return r ? clientOf(r) : null
+      },
+    },
+    codes: {
+      async insert(doc) {
+        await connectDb()
+        return codeOf((await OauthCode.create(doc)).toObject())
+      },
+      // 條件式 findOneAndUpdate：原子取走授權碼（寫法同 figma-plugin/exchange）。
+      async consume(codeHash, now) {
+        await connectDb()
+        const r = await OauthCode.findOneAndUpdate(
+          { codeHash, usedAt: null, expiresAt: { $gt: now } },
+          { $set: { usedAt: now } },
+          { new: true },
+        ).lean()
+        return r ? codeOf(r) : null
+      },
+    },
+    tokens: {
+      async insert(doc) {
+        await connectDb()
+        return tokenOf((await OauthToken.create(doc)).toObject())
+      },
+      async findByHash(hash) {
+        await connectDb()
+        const r = await OauthToken.findOne({ hash }).lean()
+        return r ? tokenOf(r) : null
+      },
+      async markRotated(hash, now) {
+        await connectDb()
+        const r = await OauthToken.findOneAndUpdate(
+          { hash, kind: 'refresh', rotatedAt: null },
+          { $set: { rotatedAt: now } },
+          { new: true },
+        ).lean()
+        return r ? tokenOf(r) : null
+      },
+      async revokeGrant(grantId, now) {
+        await connectDb()
+        await OauthToken.updateMany({ grantId, revokedAt: null }, { $set: { revokedAt: now } })
+      },
+      async touch(hash, now) {
+        await connectDb()
+        await OauthToken.updateOne({ hash }, { $set: { lastUsedAt: now } })
+      },
+    },
   }
 }
