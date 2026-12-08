@@ -24,7 +24,8 @@ const article = (text: string, slug?: string) => [
   { key: 'default', fields: [{ key: 'title', value: text }, ...(slug ? [{ key: 'slug', value: slug }] : [])] },
 ]
 const homeKey = 'home/zh-TW'
-const freshHome = () => ({ article: article('舊首頁'), aside: [], blocks: [], version: 7, draft: null, translation_id: 'tr-home', language_relation: { en_US: 'x' } })
+// single 的 GET 沒有頂層 translation_id（endpoints.md「Single page 寫入流程」：{article, aside, blocks, version, draft?, language_relation?}）
+const freshHome = () => ({ article: article('舊首頁'), aside: [], blocks: [], version: 7, draft: null, language_relation: { en_US: 'x' } })
 
 beforeAll(async () => {
   fake = await startFakeDcsn({
@@ -58,6 +59,7 @@ beforeEach(async () => {
   fake.state.createLog = []
   fake.state.createDelayMs = 0
   fake.state.afterSave = undefined
+  fake.state.afterReview = undefined
   fake.state.onConflict = undefined
   fake.calls.length = 0
   await connect()
@@ -218,12 +220,14 @@ describe('MCP 寫入工具', () => {
     expect(posts('/dcsn/collection/news/n1')).toHaveLength(1) // 記住了，不用再試錯
   })
 
-  it('新版站台：不會帶 language_relation（帶了會被後台拒絕），single 也一樣', async () => {
+  it('新版站台寫 single：body 不含 language_relation 與 translation_id（single 的 GET 沒有可靠的版本提示）', async () => {
     const out = json(await writeHome())
     expect(out.written).toBe(true)
     const body = posts('/dcsn/single/home')[0]!.body as Record<string, unknown>
+    expect(posts('/dcsn/single/home')).toHaveLength(1)
     expect('language_relation' in body).toBe(false)
-    expect(body.translation_id).toBe('tr-home')
+    expect('translation_id' in body).toBe(false)
+    expect(body).toMatchObject({ version: 7, language: 'zh-TW' })
   })
 
   it('每次寫入都記操作紀錄，changes 不含內容全文', async () => {
@@ -355,5 +359,19 @@ describe('MCP 寫入工具', () => {
     expect(r.content[0]!.text).toContain('沒有發布')
     expect(posts('/dcsn/review/single/home')).toHaveLength(1) // 只有第一次（被 409）
     expect(home().draft).not.toBeNull()
+  })
+
+  it('發布成功後、再 GET 之前有人存了草稿 → 不記成自己的；下次寫入不帶 overwrite 會被擋', async () => {
+    await writeHome('要發布的')
+    fake.state.afterReview = (item: { draft: unknown, version: number }) => {
+      fake.state.afterReview = undefined
+      item.draft = { article: article('發布後被搶先存的別人草稿'), aside: [] }
+      item.version += 1
+    }
+    expect(json(await call('publish', { site: 'site-a', kind: 'single', id: 'home', lang: 'zh-TW' })).published).toBe(true)
+    expect(marks.rows).toHaveLength(0)
+    expect(json(await writeHome('再寫')).written).toBe(false)
+    const again = json(await call('publish', { site: 'site-a', kind: 'single', id: 'home', lang: 'zh-TW' }))
+    expect(again).toMatchObject({ published: false, reason: 'foreign_draft' })
   })
 })

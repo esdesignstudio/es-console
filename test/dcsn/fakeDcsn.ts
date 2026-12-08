@@ -210,6 +210,7 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
     }
     item.version += 1
     if (!review && typeof state.afterSave === 'function') (state.afterSave as (i: Stored) => void)(item)
+    if (review && typeof state.afterReview === 'function') (state.afterReview as (i: Stored) => void)(item)
     return review ? { status: 200, text: 'reviewed successfully!' } : ctx.send(200, { message: 'ok' })
   }
   const single = (req: FakeReq) => state.singles[`${req.params.id}/${req.query.lang ?? ''}`] as Stored | undefined

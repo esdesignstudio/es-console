@@ -177,6 +177,15 @@ export function prepareCollectionBody(
   return body
 }
 
+/**
+ * 單頁（single）的寫入 body：不帶任何語系關聯欄位。endpoints.md 的 single GET 回應沒有頂層 translation_id，
+ * 看不出新舊版；新版站台帶 language_relation 會被拒，帶一個補成 {} 的又可能清掉語系關聯，所以兩個都不送。
+ */
+export function prepareSingleBody(getResponse: unknown, content: { article: unknown, aside: unknown, blocks?: unknown }, lang?: string): Record<string, unknown> {
+  const { translation_id: _t, language_relation: _l, ...body } = prepareCollectionBody(getResponse, content, 'translation_id', lang)
+  return body
+}
+
 const relationModes = new Map<string, RelationMode>()
 const OTHER: Record<RelationMode, RelationMode> = { translation_id: 'language_relation', language_relation: 'translation_id' }
 

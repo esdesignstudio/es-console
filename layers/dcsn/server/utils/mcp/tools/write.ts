@@ -6,7 +6,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { AuditInput } from '../../../../../../server/utils/audit'
 import {
-  checkDraft, detectRelationMode, prepareCollectionBody, recordDraftMark, relationModeHint, setSnapshotAfterVersion, snapshotBefore,
+  checkDraft, detectRelationMode, prepareCollectionBody, prepareSingleBody, recordDraftMark, relationModeHint, setSnapshotAfterVersion, snapshotBefore,
   toFullCategoryBlocks, uniqueSlug, withSiteLock, type DraftKey, type SnapshotAction,
 } from '../../content'
 import { DcsnHttpError, type DcsnResponse } from '../../http'
@@ -141,8 +141,11 @@ async function postWithRetry(
 ): Promise<Posted> {
   let current = first
   for (let attempt = 0; ; attempt++) {
-    const { res } = await detectRelationMode(t.siteId, mode =>
-      t.session.call('POST', path, { query: { lang: t.lang }, body: { json: prepareCollectionBody(current, contentOf(current), mode, t.lang) } }), relationModeHint(current))
+    // single 沒有可靠的版本提示（GET 沒有 translation_id），不送語系關聯欄位、也不做模式偵測；collection 才偵測
+    const send = (body: Record<string, unknown>) => t.session.call('POST', path, { query: { lang: t.lang }, body: { json: body } })
+    const res = t.kind === 'single'
+      ? await send(prepareSingleBody(current, contentOf(current), t.lang))
+      : (await detectRelationMode(t.siteId, mode => send(prepareCollectionBody(current, contentOf(current), mode, t.lang)), relationModeHint(current))).res
     if (res.status !== 409 || attempt >= 1) return { res, current }
     current = await getFull(t)
     if (beforeResend && await beforeResend(current)) return { res: null, current }
@@ -340,7 +343,8 @@ export function registerWriteTools(server: McpServer, ctx: McpContext): void {
       if (!posted.res) throw new ToolError('發布過程中發現草稿已經不見了或被換成別的內容（可能有人剛存過、發布過或刪除），為了不發布 PM 沒看過的內容，沒有發布。請重新讀取草稿、跟 PM 確認後再發布。')
       assertCmsOk(posted.res)
       const after = await getFull(t)
-      await recordDraftMark(ctx.deps.marks, key, after, ctx.user.sub)
+      // 發布後本來就不該有自己的草稿；再 GET 到的草稿一定是別人剛存的，不能記成自己的
+      await ctx.deps.marks.remove(key)
       await setSnapshotAfterVersion(ctx.deps.snapshots, snapshotId, versionOf(after))
       return {
         result: { published: true, ...(itemId ? { itemId } : {}), version: versionOf(after), snapshotId, message: '已發布。' },
