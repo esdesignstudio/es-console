@@ -44,13 +44,20 @@ export async function dcsnRequest(
   path: string,
   opts: { token?: string; query?: Record<string, string | number | undefined>; body?: DcsnBody; timeoutMs?: number } = {},
 ): Promise<DcsnResponse> {
-  if (!path.startsWith('/dcsn/')) throw new Error('BAD_PATH')
+  // 路徑只准是 /dcsn/ 底下的純路徑：query 走 opts.query；擋掉會被 URL 正規化繞出去的寫法
+  if (!path.startsWith('/dcsn/')
+    || /[?#\\\u0000-\u001f\u007f]|%2e|%2f|%5c/i.test(path)
+    || path.split('/').some(seg => seg === '..' || seg === '.')) throw new Error('BAD_PATH')
   let url: URL
+  const baseTrim = base.replace(/\/+$/, '')
   try {
-    url = await assertPublicUrl(base.replace(/\/+$/, '') + path)
+    url = await assertPublicUrl(baseTrim + path)
   } catch {
     throw new DcsnHttpError('BLOCKED_URL')
   }
+  // 正規化後仍要落在 <base 路徑>/dcsn/ 之下
+  const basePath = new URL(baseTrim).pathname.replace(/\/+$/, '')
+  if (!url.pathname.startsWith(`${basePath}/dcsn/`)) throw new Error('BAD_PATH')
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined) url.searchParams.set(k, String(v))
   }

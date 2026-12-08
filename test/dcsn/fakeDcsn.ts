@@ -16,7 +16,7 @@ export interface FakeState {
   [key: string]: unknown
 }
 
-export interface FakeCall { method: string; path: string; query: Record<string, string>; body: unknown }
+export interface FakeCall { method: string; path: string; query: Record<string, string>; body: unknown; headers: IncomingMessage['headers'] }
 
 export interface FakeReq {
   method: string
@@ -28,7 +28,7 @@ export interface FakeReq {
   user: { username: string; user: FakeUser } | null
   params: Record<string, string>
 }
-export interface FakeRes { status: number; json?: unknown; text?: string; headers?: Record<string, string>; delay?: number }
+export interface FakeRes { status: number; json?: unknown; /** 自己寫回應（串流測試用），設了就不再送 json/text */ raw?: (rs: ServerResponse) => void | Promise<void>; text?: string; headers?: Record<string, string>; delay?: number }
 export interface FakeCtx { state: FakeState; now: () => number; send: (status: number, json: unknown) => FakeRes }
 export type FakeHandler = (req: FakeReq, ctx: FakeCtx) => FakeRes | Promise<FakeRes | undefined> | undefined
 
@@ -115,13 +115,6 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
       if (!req.user) return ctx.send(401, { error: 'unauthorized' })
       return ctx.send(200, { username: req.user.username, name: req.user.user.name ?? req.user.username, role: req.user.user.role })
     },
-    // 以下是 http.test.ts 用的測試專用路由
-    'GET /dcsn/redirect': () => ({ status: 302, headers: { Location: '/dcsn/get_login_user' } }),
-    'GET /dcsn/huge': () => ({ status: 200, text: 'x'.repeat(26 * 1024 * 1024) }),
-    'GET /dcsn/slow': () => ({ status: 200, text: 'late', delay: 2000 }),
-    'GET /dcsn/plain': () => ({ status: 200, text: 'hello' }),
-    'POST /dcsn/echo': (_req, ctx) => ctx.send(200, { ok: true }),
-    'POST /dcsn/upload': (_req, ctx) => ctx.send(200, { ok: true }),
   }
   const routes = Object.entries({ ...builtin, ...(opts.routes ?? {}) }).map(([k, h]) => ({ ...compile(k), h }))
 
@@ -139,7 +132,7 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
     }
     const query = Object.fromEntries(url.searchParams)
     const method = rq.method ?? 'GET'
-    calls.push({ method, path: url.pathname, query, body })
+    calls.push({ method, path: url.pathname, query, body, headers: rq.headers })
     let out: FakeRes = { status: 404, json: { error: 'not_found' } }
     for (const r of routes) {
       const m = r.method === method && r.re.exec(url.pathname)
@@ -149,6 +142,7 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
       if (res) out = res
       break
     }
+    if (out.raw) { await out.raw(rs); return }
     if (out.delay) await new Promise(r => setTimeout(r, out.delay))
     if (rs.destroyed) return
     const payload = out.text ?? (out.json === undefined ? '' : JSON.stringify(out.json))

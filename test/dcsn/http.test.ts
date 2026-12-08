@@ -1,12 +1,54 @@
 process.env.TOOLS_ALLOW_PRIVATE = '1'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { ServerResponse } from 'node:http'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { DcsnHttpError, dcsnRequest } from '../../layers/dcsn/server/utils/http'
 import { startFakeDcsn, type FakeDcsn } from './fakeDcsn'
 
 let fake: FakeDcsn
 
+const ok = (): { status: number; json: unknown } => ({ status: 200, json: { ok: true } })
+/** 假伺服器端觀察：huge 路由寫了多少、連線是否被客戶端提早中斷 */
+const huge = { written: 0, closedEarly: false }
+const TOTAL = 40 * 1024 * 1024
+
 beforeAll(async () => {
-  fake = await startFakeDcsn({ users: { dev: { password: 'pw', role: 'developer' } } })
+  fake = await startFakeDcsn({
+    users: { dev: { password: 'pw', role: 'developer' } },
+    routes: {
+      'GET /dcsn/redirect': () => ({ status: 302, headers: { Location: '/dcsn/get_login_user' } }),
+      'GET /dcsn/plain': () => ({ status: 200, text: 'hello' }),
+      'POST /dcsn/echo': ok,
+      'POST /dcsn/upload': ok,
+      // 標頭立刻送出，之後每 50ms 滴一點，用來驗整體逾時
+      'GET /dcsn/trickle': () => ({
+        status: 200,
+        raw: (rs: ServerResponse) => new Promise<void>((resolve) => {
+          rs.writeHead(200, { 'Content-Type': 'text/plain' })
+          const t = setInterval(() => rs.write('x'), 50)
+          rs.on('close', () => { clearInterval(t); resolve() })
+        }),
+      }),
+      // 一路寫 40MB，記錄寫了多少、是否被中斷
+      'GET /dcsn/huge': () => ({
+        status: 200,
+        raw: (rs: ServerResponse) => new Promise<void>((resolve) => {
+          huge.written = 0
+          huge.closedEarly = false
+          const chunk = Buffer.alloc(256 * 1024, 120)
+          rs.writeHead(200, { 'Content-Type': 'text/plain' })
+          rs.on('close', () => { huge.closedEarly = huge.written < TOTAL; resolve() })
+          const pump = () => {
+            while (huge.written < TOTAL) {
+              huge.written += chunk.length
+              if (!rs.write(chunk)) { rs.once('drain', pump); return }
+            }
+            rs.end()
+          }
+          pump()
+        }),
+      }),
+    },
+  })
 })
 afterAll(async () => { await fake.close() })
 
@@ -43,12 +85,23 @@ describe('dcsnRequest', () => {
     const err = await dcsnRequest(fake.base, 'GET', '/dcsn/huge').catch(e => e)
     expect(err).toBeInstanceOf(DcsnHttpError)
     expect(err.code).toBe('TOO_LARGE')
+    // 客戶端要真的把連線切掉，伺服器不能把 40MB 寫完
+    await vi.waitFor(() => expect(huge.closedEarly).toBe(true))
+    expect(huge.written).toBeLessThan(TOTAL)
   })
 
-  it('逾時 → TIMEOUT', async () => {
-    const err = await dcsnRequest(fake.base, 'GET', '/dcsn/slow', { timeoutMs: 100 }).catch(e => e)
+  it('標頭已送出但內容一直慢慢滴 → 整體逾時 TIMEOUT', async () => {
+    const t0 = Date.now()
+    const err = await dcsnRequest(fake.base, 'GET', '/dcsn/trickle', { timeoutMs: 300 }).catch(e => e)
     expect(err).toBeInstanceOf(DcsnHttpError)
     expect(err.code).toBe('TIMEOUT')
+    expect(Date.now() - t0).toBeLessThan(1500)
+  })
+
+  it.each(['/dcsn/../x', '/dcsn/%2e%2e/x', '/dcsn/%2E%2E/x', '/dcsn/..\\x', '/dcsn/a?b=1', '/dcsn/a#b', '/dcsn/a%2fb', '/dcsn/a\nb'])('路徑 %j → BAD_PATH 且不送出', async (p) => {
+    const before = fake.calls.length
+    await expect(dcsnRequest(fake.base, 'GET', p, { token: 'secret' })).rejects.toThrow('BAD_PATH')
+    expect(fake.calls.length).toBe(before)
   })
 
   it('非 JSON 回應 json 為 null', async () => {
