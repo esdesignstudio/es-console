@@ -6,7 +6,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { AuditInput } from '../../../../../../server/utils/audit'
 import {
-  checkDraft, detectRelationMode, prepareCollectionBody, recordDraftMark, setSnapshotAfterVersion, snapshotBefore,
+  checkDraft, detectRelationMode, prepareCollectionBody, recordDraftMark, relationModeHint, setSnapshotAfterVersion, snapshotBefore,
   toFullCategoryBlocks, uniqueSlug, withSiteLock, type DraftKey, type SnapshotAction,
 } from '../../content'
 import { DcsnHttpError, type DcsnResponse } from '../../http'
@@ -86,6 +86,13 @@ const blockedResult = (get: Record<string, unknown>) => ({
   draft: draftSummary(get),
 })
 
+const publishBlockedResult = (get: Record<string, unknown>) => ({
+  published: false,
+  reason: 'foreign_draft',
+  message: '這一筆的草稿不是你剛寫的（可能是別人存的，或有人在後台改過）。沒有發布。請把下面的草稿摘要給 PM 看，PM 看過這份草稿而且明確同意發布，才帶 publish_foreign_draft: true 再呼叫一次。',
+  draft: draftSummary(get),
+})
+
 // ---- 操作紀錄 ----
 
 const errorCodeOf = (e: unknown): string => {
@@ -135,11 +142,19 @@ async function postWithRetry(
   let current = first
   for (let attempt = 0; ; attempt++) {
     const { res } = await detectRelationMode(t.siteId, mode =>
-      t.session.call('POST', path, { query: { lang: t.lang }, body: { json: prepareCollectionBody(current, contentOf(current), mode, t.lang) } }))
+      t.session.call('POST', path, { query: { lang: t.lang }, body: { json: prepareCollectionBody(current, contentOf(current), mode, t.lang) } }), relationModeHint(current))
     if (res.status !== 409 || attempt >= 1) return { res, current }
     current = await getFull(t)
     if (beforeResend && await beforeResend(current)) return { res: null, current }
   }
+}
+
+/** 後台回的草稿內容（article、aside、blocks）跟我們送出的一樣嗎？aside 的分類簡寫兩邊都先轉成完整區塊再比。 */
+function sameContent(draft: unknown, sent: Content, collection: string): boolean {
+  if (!isObj(draft)) return false
+  const norm = (c: { article?: unknown, aside?: unknown, blocks?: unknown }) =>
+    stableHash({ article: c.article, aside: toFullCategoryBlocks(c.aside, collection), blocks: c.blocks ?? null })
+  return norm(draft) === norm(sent)
 }
 
 const versionOf = (get: Record<string, unknown>): number => Number(get.version ?? 0)
@@ -161,7 +176,9 @@ async function sendDraft(ctx: McpContext, t: Target, first: Record<string, unkno
   if (!posted.res) return { blocked: posted.current }
   assertCmsOk(posted.res)
   const after = await getFull(t)
-  await recordDraftMark(marks, key, after, ctx.user.sub)
+  // POST 到這次 GET 之間若有人存了草稿，這份草稿不是我們寫的：不記指紋（記了會被當成自己的，下次不用 overwrite 就能蓋掉）
+  if (sameContent(after.draft, content, t.id)) await recordDraftMark(marks, key, after, ctx.user.sub)
+  else await marks.remove(key)
   await setSnapshotAfterVersion(snapshots, snap, versionOf(after))
   return { snapshotId: snap, beforeVersion: first.version === undefined ? null : versionOf(first), afterVersion: versionOf(after) }
 }
@@ -289,16 +306,17 @@ export function registerWriteTools(server: McpServer, ctx: McpContext): void {
 
   server.registerTool('publish', {
     title: '發布',
-    description: '把某一筆的草稿發布到線上（前台馬上看得到）。發布前必須先得到 PM 明確同意（要說清楚是哪個站台、哪一頁或哪一筆、哪個語系），不能因為內容寫完就自己發布。只能發布已經存在的草稿；沒有草稿會回報錯誤。發布前 console 會先存快照。',
+    description: '把某一筆的草稿發布到線上（前台馬上看得到）。發布前必須先得到 PM 明確同意（要說清楚是哪個站台、哪一頁或哪一筆、哪個語系），不能因為內容寫完就自己發布。只能發布已經存在的草稿；沒有草稿會回報錯誤。如果草稿不是你剛寫的（別人存的，或有人在後台改過），會先擋下並回傳草稿摘要，要讓 PM 看過這份草稿並明確同意，才帶 publish_foreign_draft: true 再呼叫一次。發布前 console 會先存快照。',
     inputSchema: {
       site: SITE,
       kind: z.enum(['single', 'collection']).describe('single 單頁或 collection 集合'),
       id: ID,
       lang: LANG,
       itemId: z.string().min(1).optional().describe('kind 是 collection 時必填：要發布的那一筆'),
+      publish_foreign_draft: z.boolean().optional().describe('草稿不是你剛寫的時，PM 看過草稿摘要並明確同意發布，才帶 true'),
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
-  }, ({ site, kind, id, lang, itemId }) => runTool(async () => {
+  }, ({ site, kind, id, lang, itemId, publish_foreign_draft }) => runTool(async () => {
     const { site: s, session } = await ctx.sites.resolve(site)
     if (kind === 'collection' && !itemId) throw new ToolError('發布集合項目要帶 itemId。')
     await assertLang(session, lang)
@@ -307,14 +325,19 @@ export function registerWriteTools(server: McpServer, ctx: McpContext): void {
     return audited(ctx, 'dcsn.content.publish', auditTarget(t), async () => {
       const first = await getFull(t)
       if (!isObj(first.draft)) throw new ToolError('這一筆目前沒有未發布的草稿，不需要發布。')
+      if (await checkDraft(ctx.deps.marks, key, first, ctx.user.sub) === 'foreign' && publish_foreign_draft !== true) {
+        return { result: publishBlockedResult(first), noop: true }
+      }
+      const firstDraftHash = stableHash(first.draft)
       const snapshotId = await snapshotBefore(ctx.deps.snapshots, { key, action: 'publish' satisfies SnapshotAction, before: first, actor: ctx.user })
       // 後台的 review 要帶完整 body（同存草稿）：endpoints.md「Single page 寫入流程」；內容取當下的草稿。
       const draftOf = (get: Record<string, unknown>): Content => {
         const d = isObj(get.draft) ? get.draft : {}
-        return { article: (d.article ?? get.article) as Content['article'], aside: (d.aside ?? get.aside) as Content['aside'], ...(d.blocks !== undefined ? { blocks: d.blocks as Content['blocks'] } : {}) }
+        // GET 回來的分類是簡寫，送出時會被後台丟掉（分類被洗掉），所以一定先轉成完整區塊：endpoints.md「Category 欄位」
+        return { article: (d.article ?? get.article) as Content['article'], aside: toFullCategoryBlocks(d.aside ?? get.aside, id) as Content['aside'], ...(d.blocks !== undefined ? { blocks: d.blocks as Content['blocks'] } : {}) }
       }
-      const posted = await postWithRetry(t, reviewPath(t), first, draftOf, async fresh => !isObj(fresh.draft))
-      if (!posted.res) throw new ToolError('重新讀取時發現草稿已經不見了（可能剛被發布或刪除），沒有發布。請重新讀取確認。')
+      const posted = await postWithRetry(t, reviewPath(t), first, draftOf, async fresh => !isObj(fresh.draft) || stableHash(fresh.draft) !== firstDraftHash)
+      if (!posted.res) throw new ToolError('發布過程中發現草稿已經不見了或被換成別的內容（可能有人剛存過、發布過或刪除），為了不發布 PM 沒看過的內容，沒有發布。請重新讀取草稿、跟 PM 確認後再發布。')
       assertCmsOk(posted.res)
       const after = await getFull(t)
       await recordDraftMark(ctx.deps.marks, key, after, ctx.user.sub)

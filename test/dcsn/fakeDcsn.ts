@@ -118,6 +118,18 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
   }
   // 讀取類 API（Task 8）：資料來自 state，沒登入一律 401；測試可用 opts.routes 蓋掉。
   const authed = (h: FakeHandler): FakeHandler => (req, ctx) => (req.user ? h(req, ctx) : ctx.send(401, { error: 'unauthorized' }))
+  // GET 回來的分類是簡寫 {category_x: {selected}}，POST 要完整區塊（endpoints.md「Category 欄位」）：fake 照 docs 把完整區塊轉成簡寫再回。
+  const shortAside = (aside: unknown): unknown => (Array.isArray(aside)
+    ? aside.map((b) => {
+        const o = b as { key?: string, fields?: { key?: string, type?: string, value?: unknown }[] }
+        const f = o?.fields?.find(x => x.type === 'category' && x.key === 'selected')
+        return typeof o?.key === 'string' && o.key.startsWith('category_') && f ? { [o.key]: { selected: f.value } } : b
+      })
+    : aside)
+  const shorthandCategories = (item: unknown): unknown => {
+    const o = item as { aside?: unknown, draft?: { aside?: unknown } | null }
+    return { ...o, aside: shortAside(o.aside), ...(o.draft && typeof o.draft === 'object' ? { draft: { ...o.draft, aside: shortAside(o.draft.aside) } } : {}) }
+  }
   const reads: Record<string, FakeHandler> = {
     'GET /dcsn/settings/language': authed((_r, ctx) => ctx.send(200, state.languages)),
     'GET /dcsn/getcontentlist': authed((_r, ctx) => ctx.send(200, state.contentList)),
@@ -141,7 +153,7 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
     }),
     'GET /dcsn/collection/:id/:itemId': authed((req, ctx) => {
       const item = (state.collections[req.params.id!] ?? []).find(i => (i as { id?: string }).id === req.params.itemId)
-      return item ? ctx.send(200, item) : ctx.send(404, { error: 'not_found' })
+      return item ? ctx.send(200, shorthandCategories(item)) : ctx.send(404, { error: 'not_found' })
     }),
     'GET /dcsn/media': authed((req, ctx) => {
       if (!req.query.page || !req.query.limit) return ctx.send(400, { error: 'error.parameters_fail' })
@@ -182,10 +194,12 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
     if (typeof state.conflictOnce === 'number' && state.conflictOnce > 0) {
       state.conflictOnce -= 1
       item.version += 1
+      if (typeof state.onConflict === 'function') (state.onConflict as (i: Stored) => void)(item)
       return ctx.send(409, { error: 'version_conflict' })
     }
     if (body.version !== item.version) return ctx.send(409, { error: 'version_conflict' })
-    const bad = relationError(body)
+    // review 這支不擋 language_relation（endpoints.md「改既有單筆時 language_relation 不能是 null」），只有存草稿會擋
+    const bad = review ? null : relationError(body)
     if (bad) return ctx.send(400, { error: bad })
     const content = { article: body.article, aside: body.aside, ...(body.blocks !== undefined ? { blocks: body.blocks } : {}) }
     if (review) {
@@ -195,6 +209,7 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
       item.draft = { ...content, updated_at: new Date(ctx.now()).toISOString() }
     }
     item.version += 1
+    if (!review && typeof state.afterSave === 'function') (state.afterSave as (i: Stored) => void)(item)
     return review ? { status: 200, text: 'reviewed successfully!' } : ctx.send(200, { message: 'ok' })
   }
   const single = (req: FakeReq) => state.singles[`${req.params.id}/${req.query.lang ?? ''}`] as Stored | undefined

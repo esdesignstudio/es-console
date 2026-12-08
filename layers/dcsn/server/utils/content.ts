@@ -185,20 +185,25 @@ export function forgetRelationMode(siteId: string): void {
   relationModes.delete(siteId)
 }
 
+/** 依 GET 回應判斷版本模式：有頂層 translation_id（endpoints.md「新版 dcsn 已改用 translation_id」）就是新版，沒有就是舊版。 */
+export function relationModeHint(getResponse: unknown): RelationMode {
+  const t = isObj(getResponse) ? getResponse.translation_id : undefined
+  return typeof t === 'string' && t ? 'translation_id' : 'language_relation'
+}
+
 /**
- * 判斷這站用哪種版本模式並送出：先試記住的模式（沒有就 translation_id）；
- * 回 400 且訊息含 language_relation 時換另一種再送一次，成功就記在記憶體（每站一份，重啟後重新判斷）。
+ * 判斷這站用哪種版本模式並送出：先用記住的模式；沒有就用 GET 回應的提示（hint），再沒有才用 translation_id。
+ * 回 400 且訊息含 language_relation 時換另一種再送一次（第二道防線），成功才記在記憶體（每站一份，重啟後重新判斷）。
+ * 只記「被 400 糾正後學到的」模式；第一次就成功的不記，避免 single 或 review 這類不一定會擋的呼叫把整站誤記。
  */
 export async function detectRelationMode<T extends { status: number, text: string }>(
   siteId: string,
   send: (mode: RelationMode) => Promise<T>,
+  hint?: RelationMode,
 ): Promise<{ res: T, mode: RelationMode }> {
-  const first = relationModes.get(siteId) ?? 'translation_id'
+  const first = relationModes.get(siteId) ?? hint ?? 'translation_id'
   const res = await send(first)
-  if (res.status !== 400 || !res.text.includes('language_relation')) {
-    if (res.status >= 200 && res.status < 300) relationModes.set(siteId, first)
-    return { res, mode: first }
-  }
+  if (res.status !== 400 || !res.text.includes('language_relation')) return { res, mode: first }
   const second = OTHER[first]
   const res2 = await send(second)
   if (res2.status >= 200 && res2.status < 300) relationModes.set(siteId, second)

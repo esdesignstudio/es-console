@@ -57,6 +57,8 @@ beforeEach(async () => {
   fake.state.conflictOnce = 0
   fake.state.createLog = []
   fake.state.createDelayMs = 0
+  fake.state.afterSave = undefined
+  fake.state.onConflict = undefined
   fake.calls.length = 0
   await connect()
 })
@@ -292,5 +294,66 @@ describe('MCP 寫入工具', () => {
     const out = json(await call('write_single_draft', { site: 'site-a', id: 'my page', lang: 'zh-TW', content: { article: article('x'), aside: [] } }))
     expect(out.written).toBe(true)
     expect(posts('/dcsn/single/my%20page')).toHaveLength(1)
+  })
+
+  it('發布集合項目：GET 回來的分類簡寫會轉成完整區塊再送 review（不然分類被洗掉）', async () => {
+    fake.state.collections = { news: [{ id: 'n1', version: 3, language: 'zh-TW', translation_id: 'tr-n1', language_relation: null, article: article('舊', 'a'), aside: [], draft: null }] }
+    await call('save_collection_item', { site: 'site-a', id: 'news', lang: 'zh-TW', itemId: 'n1', content: { article: article('改', 'a'), aside: [{ category_news_cat: { selected: ['c1'] } }] } })
+    const got = await client.callTool({ name: 'read_content', arguments: { site: 'site-a', kind: 'collection', id: 'news', lang: 'zh-TW', itemId: 'n1' } }) as { content: { text: string }[] }
+    expect(JSON.parse(got.content[0]!.text).draft.aside).toEqual([{ category_news_cat: { selected: ['c1'] } }]) // fake 的 GET 是簡寫
+    const out = json(await call('publish', { site: 'site-a', kind: 'collection', id: 'news', lang: 'zh-TW', itemId: 'n1' }))
+    expect(out.published).toBe(true)
+    const body = posts('/dcsn/review/collection/news/n1')[0]!.body as { aside: unknown[] }
+    expect(body.aside).toEqual([expect.objectContaining({ key: 'category_news_cat', categoryId: 'news_cat', fields: [expect.objectContaining({ type: 'category', value: ['c1'], collectionType: 'news' })] })])
+  })
+
+  it('舊版站台、模式還沒記住時直接發布：body 帶 language_relation，不帶 translation_id', async () => {
+    fake.state.relationMode = 'language_relation'
+    fake.state.collections = { news: [{ id: 'n1', version: 3, language: 'zh-TW', language_relation: { en_US: 'x' }, article: article('舊', 'a'), aside: [], draft: null }] }
+    await call('save_collection_item', { site: 'site-a', id: 'news', lang: 'zh-TW', itemId: 'n1', content: { article: article('改', 'a'), aside: [] } })
+    forgetRelationMode(repo.rows[0]!.id)
+    fake.calls.length = 0
+    const out = json(await call('publish', { site: 'site-a', kind: 'collection', id: 'news', lang: 'zh-TW', itemId: 'n1' }))
+    expect(out.published).toBe(true)
+    const reviews = posts('/dcsn/review/collection/news/n1')
+    expect(reviews).toHaveLength(1)
+    expect((reviews[0]!.body as Record<string, unknown>).language_relation).toEqual({ en_US: 'x' })
+    expect('translation_id' in (reviews[0]!.body as object)).toBe(false)
+  })
+
+  it('寫入完到再 GET 之間別人存了草稿 → 不記成自己的，下次不帶 overwrite_draft 會被擋', async () => {
+    fake.state.afterSave = (item: { draft: unknown, version: number }) => {
+      fake.state.afterSave = undefined
+      item.draft = { article: article('搶先存的別人版本'), aside: [] }
+      item.version += 1
+    }
+    expect(json(await writeHome('我的版本')).written).toBe(true)
+    expect(marks.rows).toHaveLength(0)
+    expect(json(await writeHome('再寫一次')).written).toBe(false)
+  })
+
+  it('發布別人的草稿：沒帶 publish_foreign_draft 被擋並回草稿摘要；帶了才發布', async () => {
+    await writeHome('別人的草稿')
+    await client.close()
+    await connect('u2', '另一位 PM')
+    const blocked = json(await call('publish', { site: 'site-a', kind: 'single', id: 'home', lang: 'zh-TW' }))
+    expect(blocked).toMatchObject({ published: false, reason: 'foreign_draft' })
+    expect(blocked.draft.preview).toContain('別人的草稿')
+    expect(posts('/dcsn/review')).toHaveLength(0)
+    expect(snapshots.rows.filter(x => x.action === 'publish')).toHaveLength(0)
+    const ok = json(await call('publish', { site: 'site-a', kind: 'single', id: 'home', lang: 'zh-TW', publish_foreign_draft: true }))
+    expect(ok.published).toBe(true)
+    expect(posts('/dcsn/review/single/home')).toHaveLength(1)
+  })
+
+  it('發布時 409，重新讀到草稿被換掉 → 中止，不發布 PM 沒看過的內容', async () => {
+    await writeHome('我看過的草稿')
+    fake.state.conflictOnce = 1
+    fake.state.onConflict = (item: { draft: unknown }) => { item.draft = { article: article('沒人看過的新草稿'), aside: [] } }
+    const r = await call('publish', { site: 'site-a', kind: 'single', id: 'home', lang: 'zh-TW' })
+    expect(r.isError).toBe(true)
+    expect(r.content[0]!.text).toContain('沒有發布')
+    expect(posts('/dcsn/review/single/home')).toHaveLength(1) // 只有第一次（被 409）
+    expect(home().draft).not.toBeNull()
   })
 })
