@@ -12,9 +12,10 @@ import { DcsnSession, dropDcsnSession, type SiteCredentials } from './session'
 
 /**
  * 臘腸狗管理員的角色字串（get_login_user 回傳的 role）。
- * 暫定值：Task 14 在 SIT 實測後確認，不對就改這裡。
+ * 2026-12-10 SIT 實測確認：後台只有 `developer`（畫面顯示「開發者」）是全權角色，
+ * 其他角色都是自訂 id、權限另外設定（後台前端 isAdmin 也是 role === 'developer'）。
  */
-export const DCSN_ADMIN_ROLES = ['admin'] as const
+export const DCSN_ADMIN_ROLES = ['developer'] as const
 
 export interface SiteDoc {
   id: string

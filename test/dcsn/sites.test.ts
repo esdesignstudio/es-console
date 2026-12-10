@@ -18,7 +18,7 @@ const input = { key: 'tsa-test', name: 'TSA 測試站', env: 'test' as const, ba
 function setup(over: Partial<SitesDeps> = {}) {
   const repo = memSiteRepo()
   const audit = vi.fn(async () => {})
-  const verifyLogin = vi.fn(async () => ({ role: 'admin' }))
+  const verifyLogin = vi.fn(async () => ({ role: 'developer' }))
   const deps: SitesDeps = {
     repo, audit, ensureAuditStore: vi.fn(async () => {}), actor: { sub: 'u1', name: 'Les' }, ip: '1.2.3.4', key: KEY, verifyLogin, ...over,
   }
@@ -46,10 +46,14 @@ describe('createDcsnSite', () => {
     expect(repo.rows).toHaveLength(0)
   })
 
-  it('新增：不是管理員 → 400「專用帳號不是管理員」', async () => {
-    const { deps, repo } = setup({ verifyLogin: async () => ({ role: 'developer' }) })
+  it.each(['admin', 'editor', ''])('新增：角色 %j 不是管理員 → 400「專用帳號不是管理員」', async (role) => {
+    const { deps, repo } = setup({ verifyLogin: async () => ({ role }) })
     await expect(createDcsnSite(deps, input)).rejects.toMatchObject({ statusCode: 400, message: '專用帳號不是管理員' })
     expect(repo.rows).toHaveLength(0)
+  })
+
+  it('管理員角色只有 developer（2026-12-10 SIT 實測）', () => {
+    expect(DCSN_ADMIN_ROLES).toEqual(['developer'])
   })
 
   it('欄位格式不對 → 400', async () => {
@@ -183,12 +187,12 @@ describe('verifyLoginWith（真的打假伺服器）', () => {
   let fake: FakeDcsn
   beforeAll(async () => {
     process.env.TOOLS_ALLOW_PRIVATE = '1'
-    fake = await startFakeDcsn({ users: { boss: { password: PW, role: DCSN_ADMIN_ROLES[0] }, dev: { password: PW, role: 'developer' } } })
+    fake = await startFakeDcsn({ users: { boss: { password: PW, role: 'editor' }, dev: { password: PW, role: DCSN_ADMIN_ROLES[0] } } })
   })
   afterAll(async () => { delete process.env.TOOLS_ALLOW_PRIVATE; await fake.close() })
 
   it('回傳角色；不快取 session；密碼錯就丟錯', async () => {
-    await expect(verifyLoginWith(KEY, { backendUrl: fake.base, username: 'boss', password: PW })).resolves.toEqual({ role: 'admin' })
+    await expect(verifyLoginWith(KEY, { backendUrl: fake.base, username: 'boss', password: PW })).resolves.toEqual({ role: 'editor' })
     await expect(verifyLoginWith(KEY, { backendUrl: fake.base, username: 'dev', password: PW })).resolves.toEqual({ role: 'developer' })
     await expect(verifyLoginWith(KEY, { backendUrl: fake.base, username: 'boss', password: 'wrong' })).rejects.toBeTruthy()
   })

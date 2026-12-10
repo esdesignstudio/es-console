@@ -40,7 +40,7 @@ beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'dcsn-drops-'))
   files = fsDropFiles(dir)
   fake = await startFakeDcsn({
-    users: { dev: { password: PW, role: 'admin' } },
+    users: { dev: { password: PW, role: 'developer' } },
     languages: { defaultLanguage: 'zh-TW', list: [{ label: '繁體中文', value: 'zh-TW' }, { label: 'English', value: 'en_US' }] },
     routes: {
       'GET /img/ok.png': () => serve('image/png', PNG),

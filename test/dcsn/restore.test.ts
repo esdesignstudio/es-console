@@ -39,7 +39,7 @@ const seed = async (over: Partial<Parameters<typeof snapshots.insert>[0]> & { af
 
 beforeAll(async () => {
   fake = await startFakeDcsn({
-    users: { dev: { password: PW, role: 'admin' } },
+    users: { dev: { password: PW, role: 'developer' } },
     languages: { defaultLanguage: 'zh-TW', list: [{ label: '繁體中文', value: 'zh-TW' }] },
     singles: {},
     collections: {},

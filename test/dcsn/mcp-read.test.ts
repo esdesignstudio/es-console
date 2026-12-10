@@ -19,7 +19,7 @@ const items = Array.from({ length: 120 }, (_, i) => ({ id: `n${i + 1}`, title: {
 
 beforeAll(async () => {
   fake = await startFakeDcsn({
-    users: { dev: { password: PW, role: 'admin' } },
+    users: { dev: { password: PW, role: 'developer' } },
     languages: { defaultLanguage: 'zh-TW', list: [{ label: '繁體中文', value: 'zh-TW' }, { label: 'English', value: 'en_US' }] },
     contentList: { single: [{ id: 'home', name: { 'zh-TW': '首頁' } }], collection: [{ id: 'news', name: '最新消息' }], category: [{ id: 'news_cat', name: { 'zh-TW': '消息分類' } }] },
     schemas: { 'single/home': { article: [{ key: 'hero' }], aside: [], blocks: [] } },

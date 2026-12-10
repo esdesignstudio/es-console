@@ -44,7 +44,7 @@ let deps: DcsnDeps
 
 beforeAll(async () => {
   fake = await startFakeDcsn({
-    users: { dev: { password: PW, role: 'admin' } },
+    users: { dev: { password: PW, role: 'developer' } },
     languages: { defaultLanguage: 'zh-TW', list: [{ label: '繁體中文', value: 'zh-TW' }, { label: 'English', value: 'en_US' }] },
   })
   await repo.insert({ key: 'site-a', name: '站 A', env: 'test', backendUrl: fake.base, username: 'dev', passwordEnc: encryptSecret(PW, KEY), enabledUntil: new Date(Date.now() + 3 * 3600_000), createdBy: { sub: 'u', name: 'U' } })

@@ -29,7 +29,7 @@ const freshHome = () => ({ article: article('舊首頁'), aside: [], blocks: [],
 
 beforeAll(async () => {
   fake = await startFakeDcsn({
-    users: { dev: { password: PW, role: 'admin' } },
+    users: { dev: { password: PW, role: 'developer' } },
     languages: { defaultLanguage: 'zh-TW', list: [{ label: '繁體中文', value: 'zh-TW' }, { label: 'English', value: 'en_US' }] },
     singles: {},
     collections: {},
