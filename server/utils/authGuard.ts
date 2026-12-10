@@ -8,9 +8,14 @@ const PUBLIC_EXACT = new Set([
   // 由路由自己決定 404 或登入。
   '/auth/dev-login',
   '/favicon.ico',
+  // 臘腸狗 MCP 與 OAuth 的機器端點（授權頁 /oauth/authorize 仍要登入）；各端點自己驗 Bearer token。
+  '/mcp',
+  '/oauth/token',
+  '/oauth/register',
 ])
 // /api/figma-plugin/：Figma 外掛的 API（工具模組），不用 cookie，每個 handler 自己驗 Bearer 外掛 token。
-const PUBLIC_PREFIX = ['/_nuxt/', '/api/figma-plugin/']
+// /.well-known/oauth-：OAuth 探索文件（protected-resource、authorization-server）。
+const PUBLIC_PREFIX = ['/_nuxt/', '/api/figma-plugin/', '/.well-known/oauth-']
 
 export type AuthDecision = 'allow' | 'login' | 'unauthorized'
 

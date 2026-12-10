@@ -1,0 +1,71 @@
+# 臘腸狗 MCP：SIT 實測清單
+
+部署到 ss-uat 後，由 Les 照著做。部署、改 nginx、開總開關（`DCSN_MCP_ENABLED`）都要 Les 同意後才做。
+
+**不要在正式站測 schema 改動。** 以下所有寫入與 schema 測試只對 SIT 站台（`dcsncms.e-s.tw`）與測試用內容做，標題加 `[TEST DOC #01]`。
+
+測試資料夾：`test/dcsn/fixtures/` 的三份 schema 是推論出來的形狀，第 14 項要用 SIT 實際回應校正。
+
+## A. 部署前（build + curl）
+
+- [ ] 1. `pnpm build` 後 `.output` 的 Nitro 設定裡，`scheduledTasks` 的 `15 4 * * *` 有 `cleanup:dcsn`，且與 tools 的 `30 3 * * *`（`cleanup:figma-captures`）並存。
+- [ ] 2. 真實 h3 對 `/oauth/token` 的 `application/x-www-form-urlencoded` 解析正確（用 curl 送 `grant_type=...&code=...`，單元測試用的是替身）。
+- [ ] 3. nginx（SIT／ss-uat，`nginx -t` 後 reload），從白名單外的網路（手機行動網路）：
+  - `/mcp`、`/.well-known/oauth-authorization-server`、`/.well-known/oauth-protected-resource`、`/oauth/token`、`/oauth/register` 可以到達（`/mcp` 沒帶 token 回 401，不是 403）。
+  - `/oauth/authorize`、`/dcsn/sites`、`/api/dcsn/sites`、`/api/dcsn/drops` 回 403。
+  - 限流：連打 `/oauth/register` 超過每分鐘 5 次後回 429。
+  - body 上限：`/api/dcsn/drops` 一次上傳接近 200MB（例如 10 個約 19MB 的檔）不會被 nginx 回 413（`client_max_body_size 201m`）；`/mcp` 送一個約 5MB 的 JSON（例如長文件的 `write_single_draft`）不會 413，超過 10MB 才回 413（`client_max_body_size 10m`）。
+
+## B. 站台與連線
+
+- [ ] 4. 用 `dcsncms.e-s.tw` 建站台，驗證管理員角色的判斷（`/dcsn/get_login_user` 回傳的角色字串），把確認到的角色字串補回 `DCSN_ADMIN_ROLES`（`layers/dcsn/server/utils/sites.ts`）。
+- [ ] 5. 在公司網路用 claude.ai 加連接器 `https://console.e-s.tw/mcp`，完成授權。
+  - redirect_uri 白名單：claude.ai 的動態註冊與授權都要通過。白名單只收完整網址 `https://claude.ai/api/mcp/auth_callback`、`https://claude.com/api/mcp/auth_callback`（逐字相同，不能有 query 或結尾斜線）與本機回環位址。如果註冊回 `invalid_redirect_uri`，到 Mongo `dcsn_oauth_clients` 或 console log 看 claude.ai 實際送的回呼網址，回報給工程師調整 `REDIRECT_URI_ALLOWLIST`，不要自行放寬。桌面版 Claude 也照樣連一次，確認走的是同一個回呼。
+  - 用 curl 從白名單外註冊 `{"redirect_uris":["https://attacker.example/cb"]}` 應回 400 `invalid_redirect_uri`。
+  - 「我的連線」頁的到期日是授權當下加 90 天。
+- [ ] 6. 在家（白名單外）呼叫 `list_sites`、`read_content`、`write_single_draft`，確認可以用；打開 `/dcsn/sites` 應該被擋（403）。
+- [ ] 7. 有人用專用帳號登入 SIT 後台時，工具只重登一次，不會鎖帳號。
+- [ ] 8. 撤銷連線後，Claude 下一次呼叫拿到 401。
+- [ ] 8a. admin「所有連線」頁：先在主機 `.env` 設 `NUXT_DCSN_ADMIN_SUBS`（管理員的 StudioCore 使用者 id，逗號分隔）並重啟。管理員側欄看得到「臘腸狗 › 所有連線」，非管理員看不到、直接開 `/dcsn/all-connections` 顯示沒有權限、`/api/dcsn/admin/connections` 回 403。用另一個帳號建立連線，管理員在「所有連線」撤銷那一條後，claude.ai 端下一次呼叫被要求重新連線（401 後 refresh 也失敗）；操作紀錄有 `dcsn.oauth.admin_revoke`，不含 token。
+
+## C. 唯讀工具的真實回應形狀
+
+- [ ] 9. `site_overview`：`getcontentlist?type=all` 的分組與 `name`（字串或多語 map）。
+- [ ] 10. `read_content` collection 列表：`data.contentList` 的位置、有沒有 `total`、每筆的 `itemId`／`title`／`slug`／`draft` 位置（目前推論在 article 的 default block）。
+- [ ] 11. `get_schema` 的 category 路徑、`list_media`、`list_categories` 的回應形狀。
+- [ ] 12. 確認 `draft` 欄位在 GET 回應裡的實際形狀，指紋要比對的是正確的欄位。
+- [ ] 13. 草稿最後修改時間的欄位名（草稿摘要用）。
+- [ ] 14. 把 `test/dcsn/fixtures/` 三份 schema 換成 SIT 實際 GET（去掉內容）後重跑 `pnpm test`。
+
+## D. 寫入與草稿
+
+- [ ] 15. 草稿指紋：存草稿後 `version` 是否變、`draft` 裡有沒有每次都變的欄位（時間戳）；同一位 PM 連續操作不會被誤擋。
+- [ ] 16. 寫入後讀回的 `draft` 跟送出的 article／aside／blocks 一致（後台若補 `blocks:[]` 等欄位，草稿標記會一直被移除）。
+- [ ] 17. 新版站台的 single：GET 若帶 `language_relation` map，原樣帶回不會 400（目前沒有退路）。
+- [ ] 18. 舊版站台的 single：帶回 `language_relation` 後再 GET，關聯有保留。
+- [ ] 19. collection：新版用 `translation_id`、舊版用 `language_relation` 都能寫入；發布後語系關聯沒被清掉。
+- [ ] 20. aside 分類的實際形狀（陣列、dict、`{blocks:[]}`）；寫入與發布後分類都還在。
+- [ ] 21. collection 新增一筆，確認 slug 去重和分類完整區塊都正確；再到後台看分類沒有被洗掉。
+- [ ] 22. 內容快照還原：改一筆、發布、從 console 還原，後台內容回到修改前。
+
+## E. 媒體
+
+- [ ] 23. 上傳區上傳一張圖 → 用 `upload_dropped_media` 上到 SIT 的媒體庫。
+- [ ] 24. `create_category_node` 不給 `order` 時後台的行為（目前送 1）。
+- [ ] 25. SVG 白名單（Les 決定：白名單解析，不合格整檔拒收）：
+  - 找 5～10 個客戶真實的 SVG（Figma 匯出、Illustrator「匯出為」與「另存新檔」、Inkscape 存檔、網路上下載的 icon、客戶給的 logo），逐一丟上傳區：應該都能拿到代碼並用 `upload_dropped_media` 上傳成功。被擋的記下錯誤訊息（哪個元素／屬性），回報工程師判斷要不要加進允許清單，不要自行放寬。
+  - 上傳區丟含 `<script>`、`onload=`、`<foreignObject>`、`<animate>`、外部 `href`、`<?xml-stylesheet?>` 的 SVG：console 顯示中文原因（指出元素或屬性）、沒有拿到代碼。
+  - 用 `upload_media_from_url` 抓同樣的壞 SVG：AI 拿到中文錯誤、媒體庫沒有新增檔案。
+
+## F. schema
+
+- [ ] 26. 對一個測試用的 single 走 schema 計畫：加欄位 → 核准 → 執行 → 到後台看得到新欄位 → 從備份還原。 執行中重新整理計畫頁應該顯示「執行中」，不顯示還原按鈕；停在執行中超過 5 分鐘才顯示「可能中斷」與還原。
+- [ ] 27. 巢狀 flexible 實例是否都有 `id`（沒有 `id` 時同 key 實例換順序會被誤擋）。
+- [ ] 28. collection-array 新欄位要不要 `column`。
+- [ ] 29. collection 第一筆 `post_meta.name` 是否就是側欄名稱。
+- [ ] 30. 真實 GET 讀回的 schema 是否與 POST 完全一致（taxonomy 驗證、自動還原、還原都用精確 hash 比對）。
+
+## 最後
+
+- 以上全部通過、`DCSN_ADMIN_ROLES` 補好之後，才討論正式站要不要開總開關。
+- **不要在正式站測 schema 改動。**

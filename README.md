@@ -1,6 +1,6 @@
 # es-console
 
-ES 對外服務的內部管理台（Nuxt 4 + @nuxt/ui，純前端 SPA + Nitro 伺服器端 API）。模組：AI（管理 es-ai 的站台、額度、金鑰、授權碼與用量匯出）、工具（SEO 檢查、網頁轉 Figma，2026-12-04 從 studio-core 搬來）。架構與規則見 `CLAUDE.md`，設計見 es-ai-service 的 `docs/superpowers/specs/2026-12-02-es-console-design.md`。
+ES 對外服務的內部管理台（Nuxt 4 + @nuxt/ui，純前端 SPA + Nitro 伺服器端 API）。模組：AI（管理 es-ai 的站台、額度、金鑰、授權碼與用量匯出）、工具（SEO 檢查、網頁轉 Figma，2026-12-04 從 studio-core 搬來）、臘腸狗（dcsn CMS 的遠端 MCP，讓 claude.ai 協助 PM 上稿）。架構與規則見 `CLAUDE.md`，設計見 es-ai-service 的 `docs/superpowers/specs/2026-12-02-es-console-design.md`。
 
 > **正式環境的每一步都要 Les 同意後才做**（動 ss-uat、nginx、DNS、憑證、StudioCore 正式站都一樣）。本文件只是步驟，不是授權。密碼、金鑰、授權碼的值不寫進任何文件、log 或 commit。
 
@@ -45,6 +45,10 @@ pnpm build        # 正式建置，輸出 .output/
 | `NUXT_FIGMA_PLUGIN_SECRET` | Figma 外掛 token 簽章金鑰，至少 32 字元；換掉所有外掛都要重新連結 |
 | `FIGMA_CAPTURE_ENABLED` | 網頁轉 Figma 總開關，出口封鎖驗證通過後才設 `true` |
 | `NUXT_FIGMA_CAPTURE_RETENTION_DAYS` | 擷取保留天數，預設 90 |
+| `DCSN_MCP_ENABLED` | 臘腸狗 MCP 總開關，預設 `false`；compose 帶進 `NUXT_DCSN_MCP_ENABLED` |
+| `NUXT_DCSN_SECRET_KEY` | 專用帳號密碼的加密金鑰，至少 32 字元；換掉後所有站台要重新輸入專用帳號密碼 |
+| `NUXT_DCSN_RETENTION_DAYS` | 內容快照與 schema 備份保留天數，預設 90 |
+| `NUXT_DCSN_ADMIN_SUBS` | 臘腸狗管理員的 StudioCore 使用者 id（SSO sub），逗號分隔；空 = 沒有管理員。只有名單內的人能用「所有連線」撤銷別人的連線 |
 
 `DEV_FAKE_LOGIN` 只給本機 `pnpm dev`，正式 `.env` 不要放。
 
@@ -139,6 +143,48 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 ### 更新
 
 重新打包上傳、解開（不要覆蓋 `.env`），再 `docker compose -p es-console up -d --build`。
+
+## 臘腸狗 MCP（`layers/dcsn`，2026-12-08）
+
+讓 claude.ai 透過遠端 MCP（`https://console.e-s.tw/mcp`）協助 PM 讀取與上稿臘腸狗（dcsn CMS）站台。**部署、改 nginx、開總開關都要 Les 明確同意。**
+
+### 運作方式
+- console 在「臘腸狗」選單管理站台（網址與專用帳號）、連線（管理員另有「所有連線」）、上傳區、內容快照、schema 計畫與備份。每個站台預設關閉，PM 要在 console「打開」才能被 AI 操作（預設 4 小時，可選 1、4、8 小時，到時自動關閉）。
+- AI 工具：讀取（`list_sites`、`site_overview`、`get_schema`、`read_content`、`list_media`、`list_categories`）、寫入（`write_single_draft`、`save_collection_item`、`publish`）、媒體（`upload_media_from_url`、`upload_dropped_media`、`create_category_node`）、schema（`propose_schema_change`、`propose_taxonomy`、`get_plan`、`execute_plan`）。
+- 寫入預設只存草稿；寫入前先存內容快照，可在 console 還原。發布要 PM 明確同意。
+- 改 schema 只能提計畫，由 PM 在 console 核准（計畫 30 分鐘內有效），執行前自動備份，備份可還原。schema 只增不減。
+- 上傳區：PM 在 console 把檔案丟進去拿到 6 碼代碼，AI 用 `upload_dropped_media` 上傳到站台媒體庫。單檔上限 20MB、一次最多 10 檔，7 天後刪除。
+- SVG 安全檢查（`layers/dcsn/server/utils/svgSafety.ts`，白名單解析）：用 saxes 嚴格解析整個檔案，不合格就整檔拒收（不改寫）。只接受 SVG 命名空間裡允許清單內的元素（圖形、結構、漸層、濾鏡、文字、clipPath／mask／pattern／symbol／use 等）與允許清單內的屬性；`href`／`xlink:href` 只能是同檔 `#id`（`<image>` 另外可以內嵌 base64 的 PNG／JPEG／GIF／WebP）；CSS 的 `url()` 只能指向 `#id`。拒收 script、foreignObject、動畫元素、`<a>`、on* 事件屬性、DOCTYPE／ENTITY、xml-stylesheet 等指令、XHTML／MathML／未知命名空間的元素、非 UTF-8。Inkscape（sodipodi、inkscape）與 metadata（rdf、cc、dc）命名空間的元素放行（瀏覽器不處理），其他命名空間的屬性忽略。CSS 先解跳脫再檢查，`<style>` 裡不能有子元素。為了不讓病態檔案卡住整個程序：SVG 單檔上限 5MB（解析前檢查）、巢狀最多 256 層、元素最多 50000 個，CSS 檢查都是線性時間。上傳區、從網址抓、送進媒體庫前各檢查一次。被擋時錯誤訊息會說是哪個元素或屬性，請轉成 PNG。
+- OAuth：access token 1 小時；refresh token 30 天，每次使用都換發新的；授權碼 10 分鐘且只能用一次；只接受 PKCE S256。每條連線（grant）另有**絕對壽命 90 天**（`GRANT_MAX_AGE_MS`，`layers/dcsn/server/utils/oauth/token.ts`），從授權起算，refresh 換發不延長，到期後 claude.ai 會被要求重新連線（要在公司網路內重新按允許）。PM 可在「我的連線」頁撤銷，撤銷後下一次呼叫回 401。
+- redirect_uri 白名單（`REDIRECT_URI_ALLOWLIST`，`layers/dcsn/server/utils/oauth/clients.ts`）：動態註冊與授權時都檢查，只接受
+  - `https://claude.ai/api/mcp/auth_callback`、`https://claude.com/api/mcp/auth_callback`：**完整網址逐字相同**（claude.ai 連接器的回呼；不收其他路徑、子網域、query、結尾斜線、大小寫變形）；
+  - `localhost`、`127.0.0.1`、`[::1]` 的 http 或 https、任意埠與路徑（Claude Code 等本機用戶端）。
+  - 其他一律拒絕（註冊回 `invalid_redirect_uri`；白名單收緊前註冊的用戶端在授權頁直接顯示錯誤，不轉址）。
+  - **要加網址**：把完整網址加進 `REDIRECT_URI_ALLOWLIST.remote`，在 `test/dcsn/oauth.test.ts` 的白名單測試補上允許與繞過案例，再請 Les 同意後部署。不要改成「任何 https」或只比主機：攻擊者能註冊任意回呼網址，自己帶 PKCE 發起流程，只要回呼網域上有一個會保留 query 的轉址，再騙 PM 按一次「允許」就能拿到 token。
+- 排程：每天 04:15（容器 `TZ=Asia/Taipei`）執行 `cleanup:dcsn`，清掉超過保留天數的快照、備份與過期上傳檔。
+
+### 環境變數與主機設定
+- 環境變數見上表（`DCSN_MCP_ENABLED`、`NUXT_DCSN_SECRET_KEY`、`NUXT_DCSN_RETENTION_DAYS`、`NUXT_DCSN_ADMIN_SUBS`）。`NUXT_DCSN_SECRET_KEY` 用 `openssl rand -hex 32` 產生，只放主機 `.env`，不貼進聊天或文件。
+- 管理員角色判斷：`layers/dcsn/server/utils/sites.ts` 的 `DCSN_ADMIN_ROLES`，目前只有 `admin`，實測後依實際角色字串補上（見實測清單第 1 項）。
+- nginx：`deploy/nginx-console.conf` 已加上三組 `limit_req_zone` 與五個 location。**主機上的檔案已被 certbot 改過，不要整份覆蓋**，只把新的 `limit_req_zone`（server 外）與 location（加進 `listen 443` 的 server）手動加進去，`nginx -t` 通過後再 reload。
+  - 對外開放：`/mcp`（20r/s、讀取逾時 120 秒、`client_max_body_size 10m`）、`/.well-known/oauth-*`、`/oauth/token`（每分鐘 30 次）、`/oauth/register`（每分鐘 5 次）。
+  - 白名單內：`/oauth/authorize`（授權頁）、`/dcsn/*`、`/api/dcsn/*`。`/api/dcsn/drops` 單獨一段，`client_max_body_size 201m`（10 檔 × 20MB）。
+- 上線前對 `/mcp` 的白名單外驗證：`/mcp` 沒帶 token 應回 401（不是 403）；`/oauth/authorize`、`/dcsn/sites`、`/api/dcsn/sites` 應回 403。
+
+### PM 停用或離職時
+console 沒有使用者資料庫，PM 的 SSO 帳號停用後，他之前授權的 claude.ai 連線不會自動失效（最多撐到 grant 的 90 天到期）。處理方式：
+1. 停用 SSO 帳號當天，臘腸狗管理員到「臘腸狗 › 所有連線」找到他名下的連線，逐條按「撤銷」。撤銷會記在操作紀錄（`dcsn.oauth.admin_revoke`，不含 token）。
+2. 撤銷後他的 claude.ai 下一次呼叫 `/mcp` 會回 401，refresh 也會失敗。
+3. 一併撤銷他的 Figma 外掛 token（見「網頁轉 Figma」）。
+4. 到操作紀錄查他最近 90 天的 `dcsn.*` 操作，確認沒有異常寫入或發布。
+
+管理員名單：`.env` 的 `NUXT_DCSN_ADMIN_SUBS`，逗號分隔的 StudioCore 使用者 id（SSO 的 sub，可從操作紀錄的 actor 查到）。沒設或空字串時沒有人是管理員，「所有連線」頁與 `/api/dcsn/admin/*` 一律 403，側欄也不顯示。改名單要重啟容器。
+
+備援（頁面不能用時，請工程師到 console 主機的 Mongo 直接撤銷）：
+`db.dcsn_oauth_tokens.updateMany({ sub: '<sub>', revokedAt: null }, { $set: { revokedAt: new Date() } })`
+
+### 實測
+部署到 SIT 後照 `docs/superpowers/plans/2026-12-08-dcsn-mcp-sit-checklist.md` 逐項檢查。**不要在正式站測 schema 改動。**
 
 ## 驗收清單（部署後；以下尚未執行）
 

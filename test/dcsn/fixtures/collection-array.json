@@ -1,0 +1,46 @@
+{
+  "article": [
+    {
+      "devShow": false, "id": "block-aa0001", "key": "default", "title": "預設", "label": "預設",
+      "fields": [
+        { "id": "field-bb0001", "key": "title", "type": "text", "label": "標題", "flexible": [], "helper": "", "placeholder": "", "validation": { "required": true }, "value": "" },
+        { "id": "field-bb0002", "key": "slug", "type": "text", "label": "網址", "flexible": [], "helper": "", "placeholder": "", "validation": { "required": true }, "value": "" }
+      ]
+    },
+    {
+      "devShow": false, "id": "block-aa0002", "key": "title_section", "title": "標題區", "label": "標題區",
+      "fields": [
+        { "id": "field-bb0003", "key": "subtitle", "type": "text", "label": "副標", "flexible": [], "helper": "", "placeholder": "", "validation": {}, "value": "" }
+      ]
+    }
+  ],
+  "aside": [
+    {
+      "devShow": false, "id": "block-aa0003", "key": "seo", "title": "SEO", "label": "SEO",
+      "fields": [
+        { "id": "field-bb0004", "key": "og_image", "type": "media", "label": "OG 圖片", "flexible": [], "helper": "", "placeholder": "", "validation": {}, "value": "" }
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "devShow": false, "id": "block-aa0001", "key": "default", "title": "預設", "label": "預設", "location": "article",
+      "fields": [
+        { "id": "field-bb0001", "key": "title", "type": "text", "label": "標題", "flexible": [], "helper": "", "placeholder": "", "validation": { "required": true }, "value": "" },
+        { "id": "field-bb0002", "key": "slug", "type": "text", "label": "網址", "flexible": [], "helper": "", "placeholder": "", "validation": { "required": true }, "value": "" }
+      ]
+    },
+    {
+      "devShow": false, "id": "block-aa0002", "key": "title_section", "title": "標題區", "label": "標題區", "location": "article",
+      "fields": [
+        { "id": "field-bb0003", "key": "subtitle", "type": "text", "label": "副標", "flexible": [], "helper": "", "placeholder": "", "validation": {}, "value": "" }
+      ]
+    },
+    {
+      "devShow": false, "id": "block-aa0003", "key": "seo", "title": "SEO", "label": "SEO", "location": "aside",
+      "fields": [
+        { "id": "field-bb0004", "key": "og_image", "type": "media", "label": "OG 圖片", "flexible": [], "helper": "", "placeholder": "", "validation": {}, "value": "" }
+      ]
+    }
+  ]
+}

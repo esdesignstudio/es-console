@@ -2,7 +2,7 @@ export default defineNuxtConfig({
   compatibilityDate: '2025-05-15',
   ssr: false,
   devtools: { enabled: false },
-  extends: ['./layers/ai', './layers/tools'],
+  extends: ['./layers/ai', './layers/tools', './layers/dcsn'],
   modules: ['@nuxt/ui'],
   css: ['~/assets/css/main.css'],
   colorMode: { preference: 'system', fallback: 'light', classSuffix: '' },
