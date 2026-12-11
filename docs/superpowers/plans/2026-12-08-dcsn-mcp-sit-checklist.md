@@ -8,9 +8,9 @@
 
 ## A. 部署前（build + curl）
 
-- [ ] 1. `pnpm build` 後 `.output` 的 Nitro 設定裡，`scheduledTasks` 的 `15 4 * * *` 有 `cleanup:dcsn`，且與 tools 的 `30 3 * * *`（`cleanup:figma-captures`）並存。
-- [ ] 2. 真實 h3 對 `/oauth/token` 的 `application/x-www-form-urlencoded` 解析正確（用 curl 送 `grant_type=...&code=...`，單元測試用的是替身）。
-- [ ] 3. nginx（SIT／ss-uat，`nginx -t` 後 reload），從白名單外的網路（手機行動網路）：
+- [x] 1. `pnpm build` 後 `.output` 的 Nitro 設定裡，`scheduledTasks` 的 `15 4 * * *` 有 `cleanup:dcsn`，且與 tools 的 `30 3 * * *`（`cleanup:figma-captures`）並存。（2026-12-10 build 時確認）
+- [x] 2. 真實 h3 對 `/oauth/token` 的 `application/x-www-form-urlencoded` 解析正確（用 curl 送 `grant_type=...&code=...`，單元測試用的是替身）。（2026-12-10：curl 送表單回 invalid_client／unsupported_grant_type，解析正確）
+- [ ] 3. nginx（SIT／ss-uat，`nginx -t` 後 reload），從白名單外的網路（手機行動網路）：（2026-12-10：403、429、`/mcp` 5MB→401／11MB→413 已確認；**drops 接近 200MB 還沒測**）
   - `/mcp`、`/.well-known/oauth-authorization-server`、`/.well-known/oauth-protected-resource`、`/oauth/token`、`/oauth/register` 可以到達（`/mcp` 沒帶 token 回 401，不是 403）。
   - `/oauth/authorize`、`/dcsn/sites`、`/api/dcsn/sites`、`/api/dcsn/drops` 回 403。
   - 限流：連打 `/oauth/register` 超過每分鐘 5 次後回 429。
@@ -18,8 +18,8 @@
 
 ## B. 站台與連線
 
-- [ ] 4. 用 `dcsncms.e-s.tw` 建站台，驗證管理員角色的判斷（`/dcsn/get_login_user` 回傳的角色字串），把確認到的角色字串補回 `DCSN_ADMIN_ROLES`（`layers/dcsn/server/utils/sites.ts`）。
-- [ ] 5. 在公司網路用 claude.ai 加連接器 `https://console.e-s.tw/mcp`，完成授權。
+- [x] 4. 用 `dcsncms.e-s.tw` 建站台，驗證管理員角色的判斷（`/dcsn/get_login_user` 回傳的角色字串），把確認到的角色字串補回 `DCSN_ADMIN_ROLES`（`layers/dcsn/server/utils/sites.ts`）。（2026-12-10／11：角色字串是 `developer`，畫面顯示「開發者」，已改 `DCSN_ADMIN_ROLES`；站台 `dcsn-sit` 建立成功）
+- [ ] 5. 在公司網路用 claude.ai 加連接器 `https://console.e-s.tw/mcp`，完成授權。（2026-12-11：claude.ai 網頁版通過，回呼是 `https://claude.ai/api/mcp/auth_callback`，惡意回呼回 400，授權到期日 = 當天 + 90 天（查 Mongo）；**桌面版、「我的連線」頁畫面還沒看**）
   - redirect_uri 白名單：claude.ai 的動態註冊與授權都要通過。白名單只收完整網址 `https://claude.ai/api/mcp/auth_callback`、`https://claude.com/api/mcp/auth_callback`（逐字相同，不能有 query 或結尾斜線）與本機回環位址。如果註冊回 `invalid_redirect_uri`，到 Mongo `dcsn_oauth_clients` 或 console log 看 claude.ai 實際送的回呼網址，回報給工程師調整 `REDIRECT_URI_ALLOWLIST`，不要自行放寬。桌面版 Claude 也照樣連一次，確認走的是同一個回呼。
   - 用 curl 從白名單外註冊 `{"redirect_uris":["https://attacker.example/cb"]}` 應回 400 `invalid_redirect_uri`。
   - 「我的連線」頁的到期日是授權當下加 90 天。
@@ -39,8 +39,8 @@
 
 ## D. 寫入與草稿
 
-- [ ] 15. 草稿指紋：存草稿後 `version` 是否變、`draft` 裡有沒有每次都變的欄位（時間戳）；同一位 PM 連續操作不會被誤擋。
-- [ ] 16. 寫入後讀回的 `draft` 跟送出的 article／aside／blocks 一致（後台若補 `blocks:[]` 等欄位，草稿標記會一直被移除）。
+- [x] 15. 草稿指紋：存草稿後 `version` 是否變、`draft` 裡有沒有每次都變的欄位（時間戳）；同一位 PM 連續操作不會被誤擋。（2026-12-11：每存一次草稿 version 加 1，草稿裡沒有時間戳記；但後台會把草稿跟完整 schema 合併，整份比對永遠不等，同一位 PM 連續寫入被誤擋 → 改成只比送出的欄位值（2d4dc8f），重測通過；Les 在後台改過後再寫會擋下）
+- [x] 16. 寫入後讀回的 `draft` 跟送出的 article／aside／blocks 一致（後台若補 `blocks:[]` 等欄位，草稿標記會一直被移除）。（2026-12-11：不一致：後台補上沒送的區塊、空字串存成 null、多 language／visible；已用欄位值子集比對處理）
 - [ ] 17. 新版站台的 single：GET 若帶 `language_relation` map，原樣帶回不會 400（目前沒有退路）。
 - [ ] 18. 舊版站台的 single：帶回 `language_relation` 後再 GET，關聯有保留。
 - [ ] 19. collection：新版用 `translation_id`、舊版用 `language_relation` 都能寫入；發布後語系關聯沒被清掉。
