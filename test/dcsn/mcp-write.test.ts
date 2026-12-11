@@ -181,6 +181,15 @@ describe('MCP 寫入工具', () => {
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'dcsn.content.create', result: 'ok' }))
   })
 
+  it('新增：SIT 形狀的列表（article.default、只有草稿的 draft.article.default）也收得到 slug', async () => {
+    fake.state.collections = { news: [
+      { _id: 'p1', article: { default: { title: '已發布', slug: 'taken' } } },
+      { _id: 'd1', draft: { article: { default: { title: '草稿', slug: 'taken-2' } } } },
+    ] }
+    const out = json(await call('save_collection_item', { site: 'site-a', id: 'news', lang: 'zh-TW', content: { article: article('x', 'taken'), aside: [] } }))
+    expect(out.slug).toBe('taken-3')
+  })
+
   it('新增：要翻完整個列表收集 slug（第二頁的也算）', async () => {
     fake.state.collections = { news: Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, slug: i === 55 ? 'dup' : `s-${i}` })) }
     const out = json(await call('save_collection_item', { site: 'site-a', id: 'news', lang: 'zh-TW', content: { article: article('x', 'dup'), aside: [] } }))

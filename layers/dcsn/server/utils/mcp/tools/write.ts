@@ -15,7 +15,7 @@ import { stableHash } from '../../secret'
 import type { DcsnSession } from '../../session'
 import { assertDcsnAuditReady } from '../../sites'
 import { ToolError, assertCmsOk, cmsCall, runTool, type McpContext } from '../context'
-import { assertLang, summaryOf } from './read'
+import { assertLang, slugsOf } from './read'
 
 const enc = encodeURIComponent
 const SITE = z.string().min(1).describe('站台代號（key），由 list_sites 取得')
@@ -154,8 +154,7 @@ async function collectSlugs(t: ContentTarget): Promise<Set<string>> {
     const data = isObj(j) && isObj(j.data) ? j.data : isObj(j) ? j : {}
     const rows = Array.isArray(data.contentList) ? data.contentList : []
     for (const r of rows) {
-      const s = summaryOf(r).slug
-      if (s) slugs.add(s)
+      for (const s of slugsOf(r)) slugs.add(s)
     }
     const total = typeof data.total === 'number' ? data.total : null
     if (rows.length < PAGE_SIZE || (total !== null && page * PAGE_SIZE >= total)) return slugs

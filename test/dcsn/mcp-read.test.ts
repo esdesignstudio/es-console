@@ -4,6 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { buildMcpContext } from '../../layers/dcsn/server/utils/mcp/context'
 import { buildMcpServer } from '../../layers/dcsn/server/utils/mcp/server'
+import { slugsOf, summaryOf } from '../../layers/dcsn/server/utils/mcp/tools/read'
 import { encryptSecret } from '../../layers/dcsn/server/utils/secret'
 import { dropDcsnSession } from '../../layers/dcsn/server/utils/session'
 import type { SitesDeps } from '../../layers/dcsn/server/utils/sites'
@@ -237,5 +238,27 @@ describe('MCP 唯讀工具', () => {
     const { SERVER_INSTRUCTIONS, UPLOAD_PROMPT, SPLIT_PROMPT } = await import('../../layers/dcsn/server/utils/mcp/instructions')
     const all = SERVER_INSTRUCTIONS + UPLOAD_PROMPT({ site: 's', page: 'p', source_description: 'd' }) + SPLIT_PROMPT({ site: 's', collection: 'c', source_description: 'd' })
     expect(all).not.toMatch(/password|passwd|developer|https?:\/\//i)
+  })
+})
+
+// 2026-12-11 SIT 實測 GET /dcsn/collection/{id} 的 contentList：每筆是 _id；article 是 { default: { title, slug }, … }（dict）；
+// 從沒發布過的只有 draft.article；沒有草稿時沒有 draft 這個 key。
+describe('集合列表每一筆的摘要（SIT 實際形狀）', () => {
+  const published = { _id: 'p1', article: { default: { title: '已發布標題', slug: 'pub-slug' }, page_blocks: { blocks: null } }, aside: {}, version: 1, visible: true }
+  const draftOnly = { _id: 'd1', draft: { article: { default: { title: '只有草稿', slug: 'draft-slug' } }, aside: {} }, version: 2 }
+  const both = { _id: 'b1', article: { default: { title: '舊標題', slug: 'old-slug' } }, draft: { article: { default: { title: '新標題', slug: 'new-slug' } } }, version: 3 }
+
+  it('已發布：標題與 slug 取 article.default；沒有草稿', () => {
+    expect(summaryOf(published)).toEqual({ itemId: 'p1', title: '已發布標題', slug: 'pub-slug', hasDraft: false })
+  })
+
+  it('只有草稿：標題與 slug 取 draft.article.default', () => {
+    expect(summaryOf(draftOnly)).toEqual({ itemId: 'd1', title: '只有草稿', slug: 'draft-slug', hasDraft: true })
+  })
+
+  it('已發布又有草稿：摘要用已發布的；slug 去重兩個都要算', () => {
+    expect(summaryOf(both)).toEqual({ itemId: 'b1', title: '舊標題', slug: 'old-slug', hasDraft: true })
+    expect([...slugsOf(both)].sort()).toEqual(['new-slug', 'old-slug'])
+    expect([...slugsOf(draftOnly)]).toEqual(['draft-slug'])
   })
 })

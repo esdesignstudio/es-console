@@ -66,8 +66,13 @@ function contentTypesOf(json: unknown): ContentTypes {
   return out
 }
 
-/** 列表項目的 article 有兩種形狀：{blocks:[…]}（dict）或 [block…]（陣列）；title／slug 在 key 為 default 的 block 裡。 */
+/**
+ * 列表項目 article 的 title／slug。三種形狀都吃：
+ * - { default: { title, slug }, … }（2026-12-11 SIT 實測 GET /dcsn/collection/{id} 的 contentList 就是這種）
+ * - {blocks:[…]} 或 [block…]：key 為 default 的 block 裡 fields 的 value
+ */
 function defaultField(article: unknown, field: 'title' | 'slug'): unknown {
+  if (isObj(article) && isObj(article.default)) return article.default[field]
   const blocks = Array.isArray(article) ? article : isObj(article) && Array.isArray(article.blocks) ? article.blocks : []
   const block = blocks.find(b => isObj(b) && b.key === 'default')
   const fields = isObj(block) && Array.isArray(block.fields) ? block.fields : []
@@ -75,17 +80,31 @@ function defaultField(article: unknown, field: 'title' | 'slug'): unknown {
   return isObj(f) ? f.value : undefined
 }
 
+const str = (v: unknown) => (typeof v === 'string' ? v : '')
+
+/** 列表項目的草稿 article（從沒發布過的項目只有這個）。 */
+const draftArticleOf = (o: Record<string, unknown>) => (isObj(o.draft) ? o.draft.article : undefined)
+
+/** 摘要：已發布的標題與 slug 優先，沒有才用草稿的；沒有草稿時後台不給 draft 這個 key。 */
 export function summaryOf(it: unknown) {
   const o = isObj(it) ? it : {}
   const def = isObj(o.default) ? o.default : {}
-  const title = nameOf(defaultField(o.article, 'title')) || nameOf(o.title ?? o.name ?? def.title)
-  const slug = nameOf(defaultField(o.article, 'slug')) || String(o.slug ?? def.slug ?? '')
+  const title = nameOf(defaultField(o.article, 'title')) || nameOf(defaultField(draftArticleOf(o), 'title')) || nameOf(o.title ?? o.name ?? def.title)
+  const slug = str(defaultField(o.article, 'slug')) || str(defaultField(draftArticleOf(o), 'slug')) || String(o.slug ?? def.slug ?? '')
   return {
     itemId: String(o.id ?? o._id ?? ''),
     title,
     slug,
     hasDraft: Boolean(o.draft ?? o.has_draft ?? o.hasDraft),
   }
+}
+
+/** slug 去重用：已發布與草稿的 slug 都算（草稿發布後也會占用）。 */
+export function slugsOf(it: unknown): Set<string> {
+  const o = isObj(it) ? it : {}
+  const out = new Set<string>()
+  for (const s of [str(defaultField(o.article, 'slug')), str(defaultField(draftArticleOf(o), 'slug')), summaryOf(o).slug]) if (s) out.add(s)
+  return out
 }
 
 export function registerReadTools(server: McpServer, ctx: McpContext): void {
