@@ -281,3 +281,33 @@ describe('審查修正（第 1 輪）', () => {
     })
   })
 })
+
+// 2026-12-11 SIT 實際 GET /dcsn/schema/collection/post（value 清空）：article／aside 是陣列＋頂層 blocks 帶 location，
+// 跟 single 同構；有的區塊沒有 id（default、language、post_status、seo）、有的沒有 devShow。
+describe('SIT 實際 schema（collection post）', () => {
+  const sit = () => load('sit-collection-post')
+
+  it('形狀是 collection-array', () => {
+    expect(detectShape(sit(), 'collection')).toBe('collection-array')
+  })
+
+  it('addField 到沒有 id 的區塊（seo）：兩邊都加，validateAddOnly 通過', () => {
+    const before = sit()
+    const after = ok(applyChanges(before, [{ op: 'addField', location: 'aside', blockKey: 'seo', field }], { kind: 'collection', genId }))
+    expect(byKey(after.aside, 'seo').fields.map((f: any) => f.key)).toEqual(['og_title', 'og_description', 'og_image', 'subtitle'])
+    expect(byKey(after.blocks, 'seo').fields.map((f: any) => f.key)).toEqual(['og_title', 'og_description', 'og_image', 'subtitle'])
+    expect(validateAddOnly(before, after)).toEqual([])
+  })
+
+  it('addBlock 到 article：頂層 blocks 新區塊 location = article，validateAddOnly 通過；摘要列出新 key', () => {
+    const before = sit()
+    const after = ok(applyChanges(before, [{ op: 'addBlock', location: 'article', block: { key: 'extra', title: '額外', fields: [field] } }], { kind: 'collection', genId }))
+    expect(byKey(after.blocks, 'extra').location).toBe('article')
+    expect(validateAddOnly(before, after)).toEqual([])
+    expect(JSON.stringify(summarizeChanges(before, after))).toContain('extra')
+  })
+
+  it('沒改東西 → validateAddOnly 為 []', () => {
+    expect(validateAddOnly(sit(), sit())).toEqual([])
+  })
+})

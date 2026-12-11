@@ -30,12 +30,12 @@
 
 ## C. 唯讀工具的真實回應形狀
 
-- [ ] 9. `site_overview`：`getcontentlist?type=all` 的分組與 `name`（字串或多語 map）。
+- [x] 9. `site_overview`：`getcontentlist?type=all` 的分組與 `name`（字串或多語 map）。（2026-12-11：`site_overview` 正常，name 是字串）
 - [x] 10. `read_content` collection 列表：`data.contentList` 的位置、有沒有 `total`、每筆的 `itemId`／`title`／`slug`／`draft` 位置（目前推論在 article 的 default block）。（2026-12-11：contentList 每筆是 `_id`、`article.default.{title,slug}`（dict），從沒發布過的只有 `draft.article.default`，沒草稿時沒有 `draft` key；有 `total`、`currentPage`、`totalPages`。原本解析抓不到，標題與 slug 全空、slug 去重失效 → 已修，去重收已發布與草稿兩種 slug）
-- [ ] 11. `get_schema` 的 category 路徑、`list_media`、`list_categories` 的回應形狀。
-- [ ] 12. 確認 `draft` 欄位在 GET 回應裡的實際形狀，指紋要比對的是正確的欄位。
+- [x] 11. `get_schema` 的 category 路徑、`list_media`、`list_categories` 的回應形狀。（2026-12-11：category schema 是陣列＋頂層 blocks；`list_media` 有 `_id`／`name`／`path`／`alt`，total 316；`list_categories` 回 `{data:[…], layerLimit, success}`，每個節點有 id／name／slug／order／children）
+- [x] 12. 確認 `draft` 欄位在 GET 回應裡的實際形狀，指紋要比對的是正確的欄位。（2026-12-11：GET 單筆的 `draft` 是頂層物件 `{article, aside, blocks, language, visible}`，沒有草稿時沒有這個 key；指紋比對 `get.draft` 正確）
 - [x] 13. 草稿最後修改時間的欄位名（草稿摘要用）。（2026-12-11：SIT 的草稿沒有修改時間欄位，`lastModified` 只在後台有給時才帶；摘要改成只取欄位填的值，不含下拉選項、flexible 範本與 post_meta／post_status 等設定）
-- [ ] 14. 把 `test/dcsn/fixtures/` 三份 schema 換成 SIT 實際 GET（去掉內容）後重跑 `pnpm test`。
+- [ ] 14. 把 `test/dcsn/fixtures/` 三份 schema 換成 SIT 實際 GET（去掉內容）後重跑 `pnpm test`。（2026-12-11：加了 `sit-collection-post.json`（SIT 實際 GET，value 清空）與對應測試，形狀假設成立；single 的實際 schema 還沒換）
 
 ## D. 寫入與草稿
 
@@ -43,9 +43,9 @@
 - [x] 16. 寫入後讀回的 `draft` 跟送出的 article／aside／blocks 一致（後台若補 `blocks:[]` 等欄位，草稿標記會一直被移除）。（2026-12-11：不一致：後台補上沒送的區塊、空字串存成 null、多 language／visible；已用欄位值子集比對處理）
 - [ ] 17. 新版站台的 single：GET 若帶 `language_relation` map，原樣帶回不會 400（目前沒有退路）。
 - [ ] 18. 舊版站台的 single：帶回 `language_relation` 後再 GET，關聯有保留。
-- [ ] 19. collection：新版用 `translation_id`、舊版用 `language_relation` 都能寫入；發布後語系關聯沒被清掉。
-- [ ] 20. aside 分類的實際形狀（陣列、dict、`{blocks:[]}`）；寫入與發布後分類都還在。
-- [ ] 21. collection 新增一筆，確認 slug 去重和分類完整區塊都正確；再到後台看分類沒有被洗掉。
+- [ ] 19. collection：新版用 `translation_id`、舊版用 `language_relation` 都能寫入；發布後語系關聯沒被清掉。（2026-12-11：SIT 是新版（GET 同時有 `translation_id` 與 `language_relation` map），collection 新增與改寫草稿都成功；**發布後語系關聯是否保留還沒測（要 PM 同意發布）**）
+- [ ] 20. aside 分類的實際形狀（陣列、dict、`{blocks:[]}`）；寫入與發布後分類都還在。（2026-12-11：SIT 的分類是 aside 陣列裡的簡寫元素 `{category_post_category:{selected:[…]}}`；寫入草稿後再寫入沒被擋，代表草稿的分類跟送出的一致；**發布後還沒測**）
+- [ ] 21. collection 新增一筆，確認 slug 去重和分類完整區塊都正確；再到後台看分類沒有被洗掉。（2026-12-11：在「文章」新增「MCP SIT 分類與 slug 測試」，slug `new-office` 撞到既有的自動改成 `new-office-2`；**後台畫面看分類還沒確認**）
 - [ ] 22. 內容快照還原：改一筆、發布、從 console 還原，後台內容回到修改前。
 
 ## E. 媒體
