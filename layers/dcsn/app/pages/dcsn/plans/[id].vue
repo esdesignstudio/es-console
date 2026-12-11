@@ -42,7 +42,7 @@
           <ul v-if="plan.summary.addedKeys.length" class="plan-keys">
             <li v-for="k in plan.summary.addedKeys" :key="k"><span class="sc-code">{{ k }}</span></li>
           </ul>
-          <p v-else class="sc-soft">沒有新增，只有調整順序。</p>
+          <p v-else class="sc-soft">{{ plan.summary.reorders.length ? '沒有新增，只有調整順序。' : '沒有新增欄位或區塊。' }}</p>
           <dl v-if="plan.taxonomy" class="plan-dl plan-tax">
             <dt>名稱</dt><dd>{{ nameText(plan.taxonomy.name) }}</dd>
             <dt>綁定集合</dt><dd>{{ plan.taxonomy.related.join('、') }}</dd>
@@ -50,6 +50,15 @@
             <dt>可選數量</dt><dd>{{ plan.taxonomy.maxSelectable === 0 ? '不限' : plan.taxonomy.maxSelectable }}</dd>
             <dt>層級</dt><dd>{{ plan.taxonomy.layer }}</dd>
           </dl>
+        </div>
+      </section>
+
+      <section v-if="plan.summary.rename" class="sc-card">
+        <div class="sc-card-head"><h2 class="sc-card-title">改頁面名稱</h2></div>
+        <div class="sc-card-body grid gap-2">
+          <p class="sc-soft">後台側欄與內容清單顯示的名稱，不影響欄位與內容。</p>
+          <p>改動前：{{ nameText(plan.summary.rename.before) }}</p>
+          <p>改動後：<strong>{{ nameText(plan.summary.rename.after) }}</strong></p>
         </div>
       </section>
 

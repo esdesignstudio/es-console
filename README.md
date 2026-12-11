@@ -152,7 +152,7 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 - console 在「臘腸狗」選單管理站台（網址與專用帳號）、連線（管理員另有「所有連線」）、上傳區、內容快照、schema 計畫與備份。每個站台預設關閉，PM 要在 console「打開」才能被 AI 操作（預設 4 小時，可選 1、4、8 小時，到時自動關閉）。
 - AI 工具：讀取（`list_sites`、`site_overview`、`get_schema`、`read_content`、`list_media`、`list_categories`）、寫入（`write_single_draft`、`save_collection_item`、`publish`）、媒體（`upload_media_from_url`、`upload_dropped_media`、`create_category_node`）、schema（`propose_schema_change`、`propose_taxonomy`、`get_plan`、`execute_plan`）。
 - 寫入預設只存草稿；寫入前先存內容快照，可在 console 還原。發布要 PM 明確同意。
-- 改 schema 只能提計畫，由 PM 在 console 核准（計畫 30 分鐘內有效），執行前自動備份，備份可還原。schema 只增不減。
+- 改 schema 只能提計畫，由 PM 在 console 核准（計畫 30 分鐘內有效），執行前自動備份，備份可還原。schema 只增不減；另外可以改頁面名稱（rename，即側欄顯示的 meta.name，一樣要核准）。執行與還原時 meta 照 getcontentlist 原樣帶回（SIT 實測側欄讀的就是它）。
 - 上傳區：PM 在 console 把檔案丟進去拿到 6 碼代碼，AI 用 `upload_dropped_media` 上傳到站台媒體庫。單檔上限 20MB、一次最多 10 檔，7 天後刪除。
 - SVG 安全檢查（`layers/dcsn/server/utils/svgSafety.ts`，白名單解析）：用 saxes 嚴格解析整個檔案，不合格就整檔拒收（不改寫）。只接受 SVG 命名空間裡允許清單內的元素（圖形、結構、漸層、濾鏡、文字、clipPath／mask／pattern／symbol／use 等）與允許清單內的屬性；`href`／`xlink:href` 只能是同檔 `#id`（`<image>` 另外可以內嵌 base64 的 PNG／JPEG／GIF／WebP）；CSS 的 `url()` 只能指向 `#id`。拒收 script、foreignObject、動畫元素、`<a>`、on* 事件屬性、DOCTYPE／ENTITY、xml-stylesheet 等指令、XHTML／MathML／未知命名空間的元素、非 UTF-8。Inkscape（sodipodi、inkscape）與 metadata（rdf、cc、dc）命名空間的元素放行（瀏覽器不處理），其他命名空間的屬性忽略。CSS 先解跳脫再檢查，`<style>` 裡不能有子元素。為了不讓病態檔案卡住整個程序：SVG 單檔上限 5MB（解析前檢查）、巢狀最多 256 層、元素最多 50000 個，CSS 檢查都是線性時間。上傳區、從網址抓、送進媒體庫前各檢查一次。被擋時錯誤訊息會說是哪個元素或屬性，請轉成 PNG。
 - OAuth：access token 1 小時；refresh token 30 天，每次使用都換發新的；授權碼 10 分鐘且只能用一次；只接受 PKCE S256。每條連線（grant）另有**絕對壽命 90 天**（`GRANT_MAX_AGE_MS`，`layers/dcsn/server/utils/oauth/token.ts`），從授權起算，refresh 換發不延長，到期後 claude.ai 會被要求重新連線（要在公司網路內重新按允許）。PM 可在「我的連線」頁撤銷，撤銷後下一次呼叫回 401。

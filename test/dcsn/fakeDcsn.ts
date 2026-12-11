@@ -321,7 +321,9 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
         dropOneField(stored)
       }
       state.schemas[key] = stored
-      upsertEntry(req.params.type!, meta)
+      // state.ignoreMetaNext = n：接下來 n 次 POST 不更新 getcontentlist（模擬後台沒套用 meta）
+      if (typeof state.ignoreMetaNext === 'number' && state.ignoreMetaNext > 0) state.ignoreMetaNext -= 1
+      else upsertEntry(req.params.type!, meta)
       return ctx.send(200, { message: 'Schema saved successfully' })
     }),
   }

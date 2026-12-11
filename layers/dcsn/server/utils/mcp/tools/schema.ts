@@ -3,7 +3,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { executePlan, getOwnPlan, proposePlan, proposeTaxonomy } from '../../schemaPlans'
-import type { SchemaChange } from '../../schemaOps'
+import type { RenameChange, SchemaChange } from '../../schemaOps'
 import { runTool, type McpContext } from '../context'
 
 const SITE = z.string().min(1).describe('站台代號（key），由 list_sites 取得')
@@ -33,6 +33,11 @@ const CHANGE = z.discriminatedUnion('op', [
     blockKey: KEY.optional().describe('給了就是重排這個區塊裡的欄位；不給就是重排這一層的區塊'),
     order: z.array(z.string()).describe('新的順序，必須剛好是現有 key 的一個排列（不能少也不能多）'),
   }),
+  z.object({
+    op: z.literal('rename'),
+    name: z.record(z.string().min(1).max(20), z.string().trim().min(1).max(100))
+      .describe('新的頁面名稱 {語系: 名稱}，語系必須是 site_overview 列出的值；沒給的語系保留原名稱'),
+  }),
 ])
 
 const FLOW = '提出後還沒有改任何東西：把回傳的核准連結（approveUrl）交給 PM，並告訴 PM 核准頁只能在公司網路開；計畫建立後 30 分鐘內要核准並執行。PM 說已核准之後，才呼叫 execute_plan。'
@@ -40,7 +45,7 @@ const FLOW = '提出後還沒有改任何東西：把回傳的核准連結（app
 export function registerSchemaTools(server: McpServer, ctx: McpContext): void {
   server.registerTool('propose_schema_change', {
     title: '提出 schema 改動',
-    description: `提出某個單頁（single）或集合（collection）的欄位結構改動，建立一個待核准的計畫。只能新增欄位（addField）、新增區塊（addBlock）、同一層重排（reorder）；不能刪除、改名、改型別或改 validation，違反就直接拒絕。先用 get_schema 讀過現有結構再提。回傳計畫編號、改動摘要（新增的 key、各區塊欄位數前後、重排前後）、受影響的頁面數與核准連結。${FLOW}`,
+    description: `提出某個單頁（single）或集合（collection）的欄位結構改動，建立一個待核准的計畫。只能新增欄位（addField）、新增區塊（addBlock）、同一層重排（reorder），以及改這個單頁或集合在後台側欄的頁面名稱（rename，一個計畫最多一次）；不能刪除欄位或區塊、改欄位 key、改型別或改 validation，違反就直接拒絕。先用 get_schema 讀過現有結構再提。回傳計畫編號、改動摘要（新增的 key、各區塊欄位數前後、重排前後）、受影響的頁面數與核准連結。${FLOW}`,
     inputSchema: {
       site: SITE,
       kind: z.enum(['single', 'collection']).describe('single 單頁或 collection 集合（決定寫入哪一種 schema，務必確認）'),
@@ -48,7 +53,7 @@ export function registerSchemaTools(server: McpServer, ctx: McpContext): void {
       changes: z.array(CHANGE).min(1).max(50).describe('改動清單，依序套用'),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  }, ({ site, kind, id, changes }) => runTool(() => proposePlan(ctx.deps, ctx, { site, kind, id, changes: changes as SchemaChange[] })))
+  }, ({ site, kind, id, changes }) => runTool(() => proposePlan(ctx.deps, ctx, { site, kind, id, changes: changes as (SchemaChange | RenameChange)[] })))
 
   server.registerTool('propose_taxonomy', {
     title: '提出新的分類（taxonomy）',

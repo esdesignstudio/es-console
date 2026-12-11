@@ -9,6 +9,9 @@ export type SchemaChange =
   | { op: 'addBlock', location: 'article' | 'aside', block: { key: string, title?: string, label?: unknown, fields: NewField[] } }
   | { op: 'reorder', location: 'article' | 'aside' | 'blocks', blockKey?: string, order: string[] }
 
+/** 改頁面名稱（meta.name），不動 schema 本身；由 schemaPlans 處理，不進 applyChanges。 */
+export type RenameChange = { op: 'rename', name: Record<string, string> }
+
 /** getcontentlist 裡單一 type 的項目（只取 meta 重建會用到的欄位）。 */
 export type ContentListEntry = { id: string, name: unknown, icon?: unknown, display_fields?: unknown, [k: string]: unknown }
 

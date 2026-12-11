@@ -414,3 +414,55 @@ describe('taxonomy', () => {
     expect(schemaPosts()).toHaveLength(0)
   })
 })
+
+describe('schema 計畫：改名稱（rename，2026-12-11 Les 決定加；修 SIT esg_test 被洗掉的側欄名）', () => {
+  const proposeNews = (changes: unknown[]) => call('propose_schema_change', { site: 'site-a', kind: 'collection', id: 'news', changes })
+
+  it('只改名稱：摘要列出名稱前後（沒給的語系保留原值）→ 核准 → 執行：schema 原樣、meta 用新名稱、getcontentlist 讀回一致', async () => {
+    const before = structuredClone(fake.state.schemas['collection/news'])
+    const p = json(await proposeNews([{ op: 'rename', name: { 'zh-TW': '新聞中心' } }]))
+    expect(p.summary.rename).toEqual({
+      before: { 'zh-TW': '新聞中心列表頁資料', en_US: 'News list data' },
+      after: { 'zh-TW': '新聞中心', en_US: 'News list data' },
+    })
+    expect(p.summary.addedKeys).toEqual([])
+    await approvePlan(deps, PM, p.planId)
+    const r = json(await call('execute_plan', { planId: p.planId }))
+    expect(r.status).toBe('executed')
+    const body = schemaPosts()[0]!.body as { schema: unknown, meta: { name: unknown, icon: unknown } }
+    expect(body.schema).toEqual(before)
+    expect(body.meta).toMatchObject({ name: { 'zh-TW': '新聞中心', en_US: 'News list data' }, icon: 'news' })
+    const entry = (fake.state.contentList as unknown as { collection: { id: string, name: unknown }[] }).collection.find(e => e.id === 'news')!
+    expect(entry.name).toEqual({ 'zh-TW': '新聞中心', en_US: 'News list data' })
+  })
+
+  it('改名稱可以跟加欄位放在同一個計畫', async () => {
+    const p = json(await proposeNews([
+      { op: 'addField', location: 'article', blockKey: 'body', field: { key: 'summary', type: 'text', label: '摘要' } },
+      { op: 'rename', name: { 'zh-TW': '新聞中心', en_US: 'Newsroom' } },
+    ]))
+    expect(p.summary.addedKeys).toContain('article.body.summary')
+    expect(p.summary.rename.after).toEqual({ 'zh-TW': '新聞中心', en_US: 'Newsroom' })
+    await approvePlan(deps, PM, p.planId)
+    expect(json(await call('execute_plan', { planId: p.planId })).status).toBe('executed')
+    expect((schemaPosts()[0]!.body as { meta: { name: unknown } }).meta.name).toEqual({ 'zh-TW': '新聞中心', en_US: 'Newsroom' })
+  })
+
+  it('語系不在站台清單、名稱跟現在一樣、一個計畫兩次 rename → 拒絕，不建立計畫', async () => {
+    expect(errText(await proposeNews([{ op: 'rename', name: { ja: 'ニュース' } }]))).toContain('ja')
+    expect(errText(await proposeNews([{ op: 'rename', name: { 'zh-TW': '新聞中心列表頁資料' } }]))).toContain('不會讓 schema 或名稱有任何變化')
+    expect(errText(await proposeNews([{ op: 'rename', name: { 'zh-TW': 'A' } }, { op: 'rename', name: { en_US: 'B' } }]))).toContain('一次')
+    expect(plans.rows).toHaveLength(0)
+  })
+
+  it('執行後 getcontentlist 的名稱跟送出的不同 → 驗證失敗，用備份與原本的名稱還原', async () => {
+    const p = json(await proposeNews([{ op: 'rename', name: { 'zh-TW': '新聞中心' } }]))
+    await approvePlan(deps, PM, p.planId)
+    fake.state.ignoreMetaNext = 1
+    expect(errText(await call('execute_plan', { planId: p.planId }))).toContain('名稱')
+    const last = schemaPosts().at(-1)!.body as { meta: { name: unknown } }
+    expect(last.meta.name).toEqual({ 'zh-TW': '新聞中心列表頁資料', en_US: 'News list data' })
+    expect(plans.rows[0]!.status).toBe('failed')
+  })
+})
+

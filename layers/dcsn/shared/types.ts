@@ -69,6 +69,8 @@ export interface SchemaChangeSummary {
   addedKeys: string[]
   blockFieldCounts: { location: string, blockKey: string, before: number, after: number }[]
   reorders: { location: string, blockKey?: string, before: string[], after: string[] }[]
+  /** 改名稱（側欄與內容清單顯示的頁面名稱，即 schema meta.name）：前後的 {語系: 名稱}。 */
+  rename?: { before: unknown, after: Record<string, string> }
 }
 
 /** 受影響的頁面：single 是這一頁（1）；collection 是集合總筆數（後台沒給時 null）；新 taxonomy 為 null。 */

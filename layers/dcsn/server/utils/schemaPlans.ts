@@ -14,7 +14,7 @@ import { DcsnHttpError } from './http'
 import { ToolError, cmsCall, toolError, type McpContext } from './mcp/context'
 import { languagesOf } from './mcp/tools/read'
 import {
-  applyChanges, cloneTaxonomy, rebuildMeta, summarizeChanges, taxonomyMeta, validateAddOnly, type ContentListEntry, type SchemaChange,
+  applyChanges, cloneTaxonomy, rebuildMeta, summarizeChanges, taxonomyMeta, validateAddOnly, type ContentListEntry, type RenameChange, type SchemaChange,
 } from './schemaOps'
 import { shortCode, stableHash } from './secret'
 import { getDcsnSession, type DcsnSession } from './session'
@@ -30,7 +30,7 @@ export interface SchemaPlanDoc {
   siteId: string
   kind: SchemaPlanKind
   contentId: string
-  changes: SchemaChange[] | null
+  changes: (SchemaChange | RenameChange)[] | null
   taxonomy: TaxonomyPlanInput | null
   beforeHash: string
   after: unknown
@@ -214,21 +214,46 @@ function proposeResult(ctx: McpContext, plan: SchemaPlanDoc) {
   }
 }
 
+/**
+ * 改名稱（rename）：只改 meta.name，schema 本身不動。沒給的語系保留原名稱；語系必須是站台的語系；一個計畫最多一次。
+ * 回傳 null 表示這個計畫沒有改名稱。
+ */
+async function planRename(session: DcsnSession, ops: RenameChange[], currentName: unknown): Promise<{ before: unknown, after: Record<string, string> } | null> {
+  if (!ops.length) return null
+  if (ops.length > 1) throw new ToolError('一個計畫只能改一次名稱（rename），請合併成一項。')
+  const { list } = await languagesOf(session)
+  const langs = list.map(l => l.value)
+  const bad = Object.keys(ops[0]!.name).filter(k => !langs.includes(k))
+  if (bad.length) throw new ToolError(`名稱的語系 ${bad.join('、')} 不在這個站台的語系清單（${langs.join('、')}），沒有建立計畫。`)
+  const base: Record<string, string> = {}
+  if (isObj(currentName)) for (const [k, v] of Object.entries(currentName)) if (typeof v === 'string') base[k] = v
+  const after = { ...base, ...ops[0]!.name }
+  return stableHash(after) === stableHash(currentName) ? { before: currentName, after: {} } : { before: currentName, after }
+}
+
+const withName = (meta: unknown, name: Record<string, string> | undefined): unknown =>
+  name && isObj(meta) ? { ...meta, name } : meta
+
 export async function proposePlan(
   deps: DcsnDeps, ctx: McpContext,
-  input: { site: string, kind: 'single' | 'collection', id: string, changes: SchemaChange[] },
+  input: { site: string, kind: 'single' | 'collection', id: string, changes: (SchemaChange | RenameChange)[] },
 ) {
   const { site, session } = await ctx.sites.resolve(input.site)
   const { kind, id } = input
+  const renameOps = input.changes.filter((c): c is RenameChange => c.op === 'rename')
+  const schemaChanges = input.changes.filter((c): c is SchemaChange => c.op !== 'rename')
   return auditedTool(deps, ctx, 'dcsn.schema.propose', auditTarget(site.key, kind, id), async () => {
     const before = (await cmsCall(session, 'GET', schemaPath(kind, id))).json
-    const applied = applyChanges(before, input.changes, { kind })
+    const applied = applyChanges(before, schemaChanges, { kind })
     if ('errors' in applied) throw new ToolError(`改動不能套用，沒有建立計畫：\n- ${applied.errors.join('\n- ')}`)
     const violations = validateAddOnly(before, applied.after)
     if (violations.length) throw new ToolError(`改動違反「只增不減」，沒有建立計畫：\n- ${violations.join('\n- ')}`)
-    const summary = summarizeChanges(before, applied.after)
-    if (!summary.addedKeys.length && !summary.reorders.length) throw new ToolError('這些改動不會讓 schema 有任何變化，沒有建立計畫。')
-    const meta = await rebuildPlanMeta(session, kind, id)
+    const summary: SchemaChangeSummary = summarizeChanges(before, applied.after)
+    const originalMeta = await rebuildPlanMeta(session, kind, id)
+    const rename = await planRename(session, renameOps, isObj(originalMeta) ? originalMeta.name : undefined)
+    if (rename && Object.keys(rename.after).length) summary.rename = rename
+    if (!summary.addedKeys.length && !summary.reorders.length && !summary.rename) throw new ToolError('這些改動不會讓 schema 或名稱有任何變化，沒有建立計畫。')
+    const meta = withName(originalMeta, summary.rename?.after)
     const affected: SchemaPlanAffected = kind === 'single'
       ? { pages: 1, note: '這一頁' }
       : { pages: await collectionTotal(session, id), note: '這個集合的總筆數（預設語系）' }
@@ -370,11 +395,21 @@ async function executeSchema(deps: DcsnDeps, ctx: McpContext, plan: SchemaPlanDo
     throw e
   }
 
-  // 2. POST 完整 wrapper，讀回驗證。
-  const changes = { ...base, backupId: [null, backup.id], addedCount: [null, plan.summary.addedKeys.length] } as AuditInput['changes']
-  const problem = await postAndVerify(session, plan, meta, reread => verifyReread(current, reread, plan.summary.addedKeys))
+  // 2. POST 完整 wrapper，讀回驗證。meta 照 getcontentlist 原值，有改名稱時換成核准的新名稱，並確認 getcontentlist 讀回一致。
+  const newName = plan.summary.rename?.after
+  const sendMeta = withName(meta, newName)
+  const changes = {
+    ...base, backupId: [null, backup.id], addedCount: [null, plan.summary.addedKeys.length],
+    ...(newName ? { renamed: [null, true] } : {}),
+  } as AuditInput['changes']
+  const problem = await postAndVerify(session, plan, sendMeta, async (reread) => {
+    const v = verifyReread(current, reread, plan.summary.addedKeys)
+    if (v || !newName) return v
+    const entry = findEntry(await readContentList(session), kind, id)
+    return entry && stableHash(entry.name) === stableHash(newName) ? null : '讀回的頁面名稱跟送出的不同'
+  })
   if (!problem) {
-    await deps.plans.transition(plan.planId, ['executing'], { status: 'executed', executedAt: nowOf(deps), backupId: backup.id, meta, error: null })
+    await deps.plans.transition(plan.planId, ['executing'], { status: 'executed', executedAt: nowOf(deps), backupId: backup.id, meta: sendMeta, error: null })
     return {
       result: {
         planId: plan.planId, status: 'executed', backupId: backup.id, addedKeys: plan.summary.addedKeys,
