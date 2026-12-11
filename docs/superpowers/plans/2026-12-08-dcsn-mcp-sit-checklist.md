@@ -45,7 +45,7 @@
 - [ ] 18. 舊版站台的 single：帶回 `language_relation` 後再 GET，關聯有保留。
 - [x] 19. collection：新版用 `translation_id`、舊版用 `language_relation` 都能寫入；發布後語系關聯沒被清掉。（2026-12-11：SIT 是新版（GET 同時有 `translation_id` 與 `language_relation` map），collection 新增與改寫草稿都成功；發布後（Les 同意，2026-12-11）：`translation_id` 與 `language_relation` 都還在，草稿清掉、version 3。）
 - [x] 20. aside 分類的實際形狀（陣列、dict、`{blocks:[]}`）；寫入與發布後分類都還在。（2026-12-11：SIT 的分類是 aside 陣列裡的簡寫元素 `{category_post_category:{selected:[…]}}`；寫入草稿後再寫入沒被擋，代表草稿的分類跟送出的一致；發布後分類兩個都還在（產業觀點、活動花絮）。）
-- [ ] 21. collection 新增一筆，確認 slug 去重和分類完整區塊都正確；再到後台看分類沒有被洗掉。（2026-12-11：在「文章」新增「MCP SIT 分類與 slug 測試」，slug `new-office` 撞到既有的自動改成 `new-office-2`；**後台畫面看分類還沒確認**）
+- [x] 21. collection 新增一筆，確認 slug 去重和分類完整區塊都正確；再到後台看分類沒有被洗掉。（2026-12-11：在「文章」新增「MCP SIT 分類與 slug 測試」，slug `new-office` 撞到既有的自動改成 `new-office-2`；發布後 Les 在後台確認分類有顯示「產業觀點、活動花絮」）
 - [ ] 22. 內容快照還原：改一筆、發布、從 console 還原，後台內容回到修改前。
 
 ## E. 媒體
