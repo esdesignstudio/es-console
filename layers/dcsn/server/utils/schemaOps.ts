@@ -331,11 +331,11 @@ export function summarizeChanges(before: unknown, after: unknown): ChangeSummary
 
 // ---- meta 與 taxonomy ----
 
-/** 用 getcontentlist 的項目重建 POST 要帶的 meta。collection 傳單筆的 post_meta.name 時優先用它（側欄真正的名稱）。 */
-export function rebuildMeta(entry: ContentListEntry, itemPostMetaName?: unknown): { id: string, name: unknown, icon: unknown, display_fields: unknown } {
+/** 用 getcontentlist 的項目重建 POST 要帶的 meta，名稱、icon、display_fields 都原樣帶回（側欄顯示的就是 meta.name）。 */
+export function rebuildMeta(entry: ContentListEntry): { id: string, name: unknown, icon: unknown, display_fields: unknown } {
   return {
     id: entry.id,
-    name: clone(itemPostMetaName ?? entry.name),
+    name: clone(entry.name),
     icon: clone(entry.icon),
     display_fields: clone(entry.display_fields),
   }

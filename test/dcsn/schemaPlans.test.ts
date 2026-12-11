@@ -244,13 +244,13 @@ describe('schema 計畫：執行', () => {
     expect(schemaPosts()).toHaveLength(1)
   })
 
-  it('collection：{type} 用 kind 參數，meta.name 用各語系第一筆的 post_meta.name', async () => {
+  it('collection：{type} 用 kind 參數，meta 名稱原樣用 getcontentlist（不用 post_meta.name；SIT 實測側欄顯示的就是 meta.name）', async () => {
     const { planId } = json(await call('propose_schema_change', { site: 'site-a', kind: 'collection', id: 'news', changes: [{ op: 'addField', location: 'article', blockKey: 'body', field: { key: 'summary', type: 'text', label: '摘要' } }] }))
     await approvePlan(deps, PM, planId)
     expect(json(await call('execute_plan', { planId })).status).toBe('executed')
     const body = schemaPosts()[0]!.body as { meta: any }
     expect(schemaPosts()[0]!.path).toBe('/dcsn/schema/collection/news')
-    expect(body.meta).toEqual({ id: 'news', name: { 'zh-TW': '新聞中心', en_US: 'Newsroom' }, icon: 'news', display_fields: ['title'] })
+    expect(body.meta).toEqual({ id: 'news', name: { 'zh-TW': '新聞中心列表頁資料', en_US: 'News list data' }, icon: 'news', display_fields: ['title'] })
   })
 
   it('POST 後讀回少欄位 → 自動用備份還原、狀態 failed', async () => {

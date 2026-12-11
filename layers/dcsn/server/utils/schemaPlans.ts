@@ -157,47 +157,14 @@ async function readContentList(session: DcsnSession): Promise<unknown> {
   return (await cmsCall(session, 'GET', '/dcsn/getcontentlist', { query: { type: 'all' } })).json
 }
 
-function listRows(json: unknown): Record<string, unknown>[] {
-  const data = isObj(json) && isObj(json.data) ? json.data : isObj(json) ? json : {}
-  return (Array.isArray(data.contentList) ? data.contentList : []).filter(isObj)
-}
-
-/** 內文 aside 的 post_meta.name（aside 可能是陣列或 {blocks}）。 */
-function postMetaName(aside: unknown): unknown {
-  const blocks = Array.isArray(aside) ? aside : isObj(aside) && Array.isArray(aside.blocks) ? aside.blocks : []
-  const block = blocks.find(b => isObj(b) && b.key === 'post_meta')
-  const fields = isObj(block) && Array.isArray(block.fields) ? block.fields : []
-  const f = fields.find(x => isObj(x) && x.key === 'name')
-  return isObj(f) ? f.value : undefined
-}
-
-/**
- * collection 側欄真正的名稱：getcontentlist 的 name 可能跟側欄不同步（schema-fields.md「meta 重建」），
- * 所以逐語系讀第一筆內容的 aside.post_meta.name。內文的值是當前語系的字串，組成 {語系: 名稱}；已是 map 就原樣用。
- * 有讀到的語系蓋過 getcontentlist 的同語系名稱，其他語系保留原值；一筆都沒有就回 undefined（用 getcontentlist 的 name）。
- */
-async function collectionSidebarName(session: DcsnSession, id: string, listName: unknown): Promise<unknown> {
-  const { list } = await languagesOf(session)
-  const found: Record<string, string> = {}
-  for (const { value: lang } of list) {
-    const first = listRows((await cmsCall(session, 'GET', `/dcsn/collection/${enc(id)}`, { query: { page: 1, limit: 1, lang } })).json)[0]
-    const itemId = first ? String(first.id ?? first._id ?? '') : ''
-    if (!itemId) continue
-    const item = (await cmsCall(session, 'GET', `/dcsn/collection/${enc(id)}/${enc(itemId)}`, { query: { lang } })).json
-    const name = isObj(item) ? postMetaName(item.aside) : undefined
-    if (isObj(name) && Object.keys(name).length) return name
-    if (typeof name === 'string' && name.trim()) found[lang] = name
-  }
-  if (!Object.keys(found).length) return undefined
-  return isObj(listName) ? { ...listName, ...found } : found
-}
-
 /** 重建 POST 要帶的 meta；getcontentlist 找不到就不寫（meta 錯了會蓋掉後台的頁面名稱，缺 meta 會 500 並污染 schema）。 */
 async function rebuildPlanMeta(session: DcsnSession, kind: 'single' | 'collection', id: string): Promise<unknown> {
   const entry = findEntry(await readContentList(session), kind, id)
   if (!entry) throw new ToolError(`getcontentlist 找不到 ${kind}「${id.slice(0, 60)}」，無法重建 meta（meta 錯了會蓋掉後台的頁面名稱），沒有寫入。`)
-  if (kind === 'single') return rebuildMeta(entry)
-  return rebuildMeta(entry, await collectionSidebarName(session, id, entry.name))
+  // 名稱一律原樣帶回 getcontentlist 的值（single、collection 都一樣）。2026-12-11 SIT 實測：側欄顯示的就是 meta.name
+  // （getcontentlist 讀的也是它），而 schema 裡 post_meta.name 是建立時的舊值；以前照技能文件改用 post_meta.name，
+  // 結果執行計畫把 esg_test 的側欄名「ESG 測試頁」改成「內容頁」。加欄位不該動到名稱，所以照原值寫回。
+  return rebuildMeta(entry)
 }
 
 async function defaultLanguage(session: DcsnSession): Promise<string> {

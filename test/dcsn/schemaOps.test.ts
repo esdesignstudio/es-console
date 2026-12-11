@@ -158,9 +158,7 @@ describe('summarizeChanges', () => {
 
 describe('rebuildMeta / taxonomy', () => {
   const entry = { id: 'news', name: { en_US: 'News list', 'zh-TW': '新聞中心列表頁資料' }, icon: { a: 1 }, display_fields: ['title'], extra: 1 }
-  it('collection 優先用單筆的 post_meta.name，name 原樣保留 map', () => {
-    const item = { en_US: 'News', 'zh-TW': '新聞中心' }
-    expect(rebuildMeta(entry, item)).toEqual({ id: 'news', name: item, icon: { a: 1 }, display_fields: ['title'] })
+  it('名稱、icon、display_fields 原樣用 getcontentlist 的值（name 保留 map），不帶其他欄位', () => {
     expect(rebuildMeta(entry)).toEqual({ id: 'news', name: entry.name, icon: { a: 1 }, display_fields: ['title'] })
   })
 

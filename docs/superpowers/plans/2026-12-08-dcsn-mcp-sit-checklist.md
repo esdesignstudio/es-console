@@ -62,7 +62,7 @@
 - [x] 26. 對一個測試用的 single 走 schema 計畫：加欄位 → 核准 → 執行 → 到後台看得到新欄位 → 從備份還原。 執行中重新整理計畫頁應該顯示「執行中」，不顯示還原按鈕；停在執行中超過 5 分鐘才顯示「可能中斷」與還原。（2026-12-11：Les 決定改用 collection「ESG 測試頁」（esg_test）測，SIT 唯一的 single 是前台在用的選單設定。計畫 WH9XNHJ3 在 article.default 加 `mcp_sit_note` → Les 核准 → 執行、讀回驗證通過（備份 `6b1bb75367f5d1dbff346080`）→ Les 在後台看到新欄位 → console 還原成功（還原前另存 `6b1bb80b67f5d1dbff3460ba`）。執行只花幾秒，「執行中」與「可能中斷」的畫面沒有實測，靠單元測試）
 - [x] 27. 巢狀 flexible 實例是否都有 `id`（沒有 `id` 時同 key 實例換順序會被誤擋）。（2026-12-11：esg_test 的 flexible 每一層（含第三層 timeline_point）都有 `id`）
 - [x] 28. collection-array 新欄位要不要 `column`。（2026-12-11：SIT 的 article 欄位都有 `column`（50／100），aside 欄位沒有；這次新欄位明確帶 `column: 100`。名稱送純字串、validation 補 `{}`，Les 確認後台看得到新欄位；編輯存檔沒有另外確認）
-- [x] 29. collection 第一筆 `post_meta.name` 是否就是側欄名稱。（2026-12-11：不是。esg_test 的 `post_meta.name` 是「內容頁」，側欄名稱（site_overview）是「ESG 測試頁」，側欄名稱另有來源）
+- [x] 29. collection 第一筆 `post_meta.name` 是否就是側欄名稱。（2026-12-11：不是。側欄顯示的是 schema 的 `meta.name`（getcontentlist 讀的也是它）；schema 裡 `post_meta.name` 是建立時的舊值「內容頁」。console 原本照技能文件用 post_meta.name 重建 meta，第 26 項執行計畫與還原時把 esg_test 的側欄名「ESG 測試頁」改成「內容頁」（Les 確認側欄變了）。已改成 meta 名稱原樣帶回 getcontentlist 的值）
 - [ ] 30. 真實 GET 讀回的 schema 是否與 POST 完全一致（taxonomy 驗證、自動還原、還原都用精確 hash 比對）。（2026-12-11 部分：schema 還原用精確 hash 比對讀回內容，SIT 上通過，代表 POST 送出與 GET 讀回完全一致；**taxonomy 路徑沒測**）
 
 ## 最後
