@@ -24,7 +24,7 @@
   - 用 curl 從白名單外註冊 `{"redirect_uris":["https://attacker.example/cb"]}` 應回 400 `invalid_redirect_uri`。
   - 「我的連線」頁的到期日是授權當下加 90 天。
 - [ ] 6. 在家（白名單外）呼叫 `list_sites`、`read_content`、`write_single_draft`，確認可以用；打開 `/dcsn/sites` 應該被擋（403）。
-- [ ] 7. 有人用專用帳號登入 SIT 後台時，工具只重登一次，不會鎖帳號。
+- [x] 7. 有人用專用帳號登入 SIT 後台時，工具只重登一次，不會鎖帳號。（2026-12-11：Les 用無痕視窗以 `ss_mcp` 登入 SIT 後台 → 工具呼叫 `site_overview` 正常 → Les 的無痕視窗被登出（SIT 同帳號只留一個登入，工具重登一次就成功）；帳號沒被鎖。console 沒有重登的 log，這點只能從被踢掉反推）
 - [ ] 8. 撤銷連線後，Claude 下一次呼叫拿到 401。
 - [ ] 8a. admin「所有連線」頁：先在主機 `.env` 設 `NUXT_DCSN_ADMIN_SUBS`（管理員的 StudioCore 使用者 id，逗號分隔）並重啟。管理員側欄看得到「臘腸狗 › 所有連線」，非管理員看不到、直接開 `/dcsn/all-connections` 顯示沒有權限、`/api/dcsn/admin/connections` 回 403。用另一個帳號建立連線，管理員在「所有連線」撤銷那一條後，claude.ai 端下一次呼叫被要求重新連線（401 後 refresh 也失敗）；操作紀錄有 `dcsn.oauth.admin_revoke`，不含 token。
 
