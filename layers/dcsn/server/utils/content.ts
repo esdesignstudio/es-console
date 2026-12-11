@@ -328,12 +328,65 @@ export async function dcsnPostWithRetry(
   }
 }
 
-/** 後台回的草稿內容（article、aside、blocks）跟我們送出的一樣嗎？aside 的分類簡寫兩邊都先轉成完整區塊再比。 */
+/** 區塊清單：[block…]、{blocks:[…]}，或 { <key>: block }（aside 的簡寫形狀）。 */
+function blockListOf(v: unknown): Record<string, unknown>[] {
+  if (Array.isArray(v)) return v.filter(isObj)
+  if (!isObj(v)) return []
+  if (Array.isArray(v.blocks)) return v.blocks.filter(isObj)
+  return Object.entries(v).filter(([, b]) => isObj(b)).map(([k, b]) => ({ key: k, ...(b as Record<string, unknown>) }))
+}
+
+const isFieldList = (v: unknown): v is Record<string, unknown>[] => Array.isArray(v) && v.every(isObj)
+
+/** 送出的每個欄位（有 value 的）都要在草稿裡找到同 key 的欄位，值相同。 */
+function fieldsMatch(sent: unknown, draft: unknown): boolean {
+  if (!isFieldList(sent)) return true
+  const got = isFieldList(draft) ? draft : []
+  return sent.every((f) => {
+    if (typeof f.key !== 'string' || !('value' in f)) return true
+    const d = got.find(x => x.key === f.key)
+    return d !== undefined && valueMatch(f.value, d.value)
+  })
+}
+
+/**
+ * 欄位值比對：null／undefined 與空字串視為相同（SIT 會把空字串日期存成 null）。
+ * flexible 的值是 [{key, fields:[…]}…]：照順序一筆一筆比 key 與送出的欄位；其他陣列照順序比；物件只比送出的 key。
+ */
+function valueMatch(sent: unknown, draft: unknown): boolean {
+  const blank = (v: unknown) => v === null || v === undefined || v === ''
+  if (blank(sent) || blank(draft)) return blank(sent) && blank(draft)
+  if (Array.isArray(sent)) {
+    if (!Array.isArray(draft) || draft.length !== sent.length) return false
+    return sent.every((s, i) => {
+      const d = draft[i]
+      if (isObj(s) && Array.isArray(s.fields)) return isObj(d) && d.key === s.key && fieldsMatch(s.fields, d.fields)
+      return valueMatch(s, d)
+    })
+  }
+  if (isObj(sent)) return isObj(draft) && Object.entries(sent).every(([k, v]) => valueMatch(v, draft[k]))
+  return sent === draft
+}
+
+/** 送出的每個區塊都要在草稿裡找到同 key 的區塊，而且送出的欄位值都相同。 */
+function blocksMatch(sent: unknown, draft: unknown): boolean {
+  const got = blockListOf(draft)
+  return blockListOf(sent).every((b) => {
+    const d = got.find(x => x.key === b.key)
+    return d !== undefined && fieldsMatch(b.fields, d.fields)
+  })
+}
+
+/**
+ * 後台的草稿是不是我們剛送出的內容？只比我們送出的每個區塊、每個欄位的值（2026-12-11 SIT 實測：後台存草稿時會把內容跟完整 schema 合併，
+ * 補上沒送的區塊、空字串存成 null、多出 language／visible，整份比對永遠不相等）。後台多出來的區塊與欄位不管；blocks 有送才比。
+ * aside 的分類簡寫兩邊都先轉成完整區塊再比。
+ */
 export function dcsnSameContent(draft: unknown, sent: ContentBody, collection: string): boolean {
   if (!isObj(draft)) return false
-  const norm = (c: { article?: unknown, aside?: unknown, blocks?: unknown }) =>
-    stableHash({ article: c.article, aside: toFullCategoryBlocks(c.aside, collection), blocks: c.blocks ?? null })
-  return norm(draft) === norm(sent)
+  if (!blocksMatch(sent.article, draft.article)) return false
+  if (!blocksMatch(toFullCategoryBlocks(sent.aside, collection), toFullCategoryBlocks(draft.aside, collection))) return false
+  return sent.blocks === undefined || blocksMatch(sent.blocks, draft.blocks)
 }
 
 // ---- 快照清單與還原（console）----

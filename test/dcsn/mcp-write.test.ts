@@ -132,6 +132,22 @@ describe('MCP 寫入工具', () => {
     expect(json(await writeHome('v4')).written).toBe(false)
   })
 
+  it('後台存草稿時合併完整 schema（SIT 實測）→ 同一位 PM 連續寫入不擋；新增後馬上改也不擋', async () => {
+    // 模擬 SIT：補上沒送的區塊、空字串存成 null、多 language／visible
+    fake.state.afterSave = (i: { draft: { article: unknown[], aside: unknown } }) => {
+      i.draft = { ...i.draft, article: [...i.draft.article, { key: 'page_blocks', fields: [{ key: 'blocks', value: [] }] }], aside: [{ key: 'post_status', fields: [{ key: 'date_created', value: null }] }], language: 'zh-TW', visible: true } as never
+    }
+    const aside = [{ key: 'post_status', fields: [{ key: 'date_created', value: '' }] }]
+    const w = (text: string) => call('write_single_draft', { site: 'site-a', id: 'home', lang: 'zh-TW', content: { article: article(text), aside } })
+    expect(json(await w('v1')).written).toBe(true)
+    expect(json(await w('v2')).written).toBe(true)
+    fake.state.collections = { news: [] }
+    const created = json(await call('save_collection_item', { site: 'site-a', id: 'news', lang: 'zh-TW', content: { article: article('新', 'fresh'), aside } }))
+    expect(created.written).toBe(true)
+    const again = json(await call('save_collection_item', { site: 'site-a', id: 'news', lang: 'zh-TW', itemId: created.itemId, content: { article: article('新 v2', 'fresh'), aside } }))
+    expect(again.written).toBe(true)
+  })
+
   it('409 → 重新 GET 後只重送一次', async () => {
     fake.state.conflictOnce = 1
     const out = json(await writeHome())

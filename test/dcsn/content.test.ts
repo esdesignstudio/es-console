@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  checkDraft, draftFingerprint, prepareCollectionBody, prepareSingleBody, recordDraftMark, setSnapshotAfterVersion, snapshotBefore,
+  checkDraft, dcsnSameContent, draftFingerprint, prepareCollectionBody, prepareSingleBody, recordDraftMark, setSnapshotAfterVersion, snapshotBefore,
   toFullCategoryBlocks, uniqueSlug, withSiteLock, type DraftKey,
 } from '../../layers/dcsn/server/utils/content'
 import { stableHash } from '../../layers/dcsn/server/utils/secret'
@@ -176,5 +176,80 @@ describe('slug 與站台鎖', () => {
     expect(results.map(r => r.status)).toEqual(['rejected', 'fulfilled', 'fulfilled'])
     expect(log.indexOf('a:end')).toBeLessThan(log.indexOf('b:start'))
     expect(log.indexOf('c:start')).toBeLessThan(log.indexOf('a:end'))
+  })
+})
+
+// 2026-12-11 SIT 實測：後台存草稿時會把送出的內容跟完整 schema 合併（補上沒送的區塊、空字串日期存成 null、多 language／visible），
+// 所以「草稿是不是我們剛寫的」只比我們送出的每個區塊、每個欄位的值。
+describe('草稿是否就是剛送出的內容（只比送出的欄位值）', () => {
+  const field = (key: string, value: unknown, extra: Record<string, unknown> = {}) => ({ key, value, type: 'text', label: { 'zh-TW': key }, ...extra })
+  const sent = {
+    article: [{ key: 'default', fields: [field('title', '新標題'), field('slug', 'a-b')] }],
+    aside: [{ key: 'post_status', fields: [field('date_created', ''), field('author', '')] }],
+  }
+  const sitDraft = () => ({
+    article: [
+      { key: 'default', devShow: false, location: 'article', fields: [field('title', '新標題', { validation: 'required' }), field('slug', 'a-b')] },
+      { key: 'page_blocks', fields: [field('blocks', [], { type: 'flexible' })] },
+    ],
+    aside: [
+      { key: 'post_meta', fields: [field('id', 'news')] },
+      { key: 'post_status', fields: [field('date_created', null), field('author', '')] },
+      { key: 'seo', fields: [field('og_title', '')] },
+    ],
+    blocks: [{ key: 'default', fields: [field('title', '')] }],
+    language: 'zh-TW',
+    visible: true,
+  })
+
+  it('後台補上沒送的區塊、空字串存成 null、多出 language／visible／blocks → 仍算相同', () => {
+    expect(dcsnSameContent(sitDraft(), sent, 'news')).toBe(true)
+  })
+
+  it('送出的欄位值在草稿裡不一樣 → 不同', () => {
+    const d = sitDraft()
+    d.article[0]!.fields[0]!.value = '別人改的標題'
+    expect(dcsnSameContent(d, sent, 'news')).toBe(false)
+  })
+
+  it('送出的欄位或區塊在草稿裡找不到 → 不同', () => {
+    const noField = sitDraft()
+    noField.article[0]!.fields = noField.article[0]!.fields.filter(f => f.key !== 'slug')
+    expect(dcsnSameContent(noField, sent, 'news')).toBe(false)
+    const noBlock = sitDraft()
+    noBlock.aside = noBlock.aside.filter(b => b.key !== 'post_status')
+    expect(dcsnSameContent(noBlock, sent, 'news')).toBe(false)
+  })
+
+  it('草稿不是物件 → 不同', () => {
+    expect(dcsnSameContent(null, sent, 'news')).toBe(false)
+    expect(dcsnSameContent('x', sent, 'news')).toBe(false)
+  })
+
+  it('article 用 {blocks:[…]} 形狀也能比', () => {
+    const d = sitDraft()
+    expect(dcsnSameContent({ ...d, article: { blocks: d.article } }, sent, 'news')).toBe(true)
+    expect(dcsnSameContent(d, { ...sent, article: { blocks: sent.article } } as never, 'news')).toBe(true)
+  })
+
+  it('巢狀 flexible 的值：一樣（null 與空字串視為相同）→ 相同；裡面的字不同 → 不同', () => {
+    const item = (text: unknown) => [{ key: 'editor_block', fields: [field('content', text)] }]
+    const withBlocks = (text: unknown) => ({ ...sent, article: [...sent.article, { key: 'page_blocks', fields: [field('blocks', item(text))] }] })
+    const d = sitDraft()
+    d.article[1] = { key: 'page_blocks', fields: [field('blocks', item(null), { type: 'flexible' })] }
+    expect(dcsnSameContent(d, withBlocks(''), 'news')).toBe(true)
+    expect(dcsnSameContent(d, withBlocks('<p>別的</p>'), 'news')).toBe(false)
+  })
+
+  it('aside 分類簡寫：送簡寫、草稿是完整區塊 → 相同', () => {
+    const s = { ...sent, aside: { category_tag: { selected: ['t1'] } } }
+    const d = { ...sitDraft(), aside: toFullCategoryBlocks({ category_tag: { selected: ['t1'] } }, 'news') }
+    expect(dcsnSameContent(d, s as never, 'news')).toBe(true)
+  })
+
+  it('有送 blocks 才比 blocks', () => {
+    const s = { ...sent, blocks: [{ key: 'hero', fields: [field('title', 'Hi')] }] }
+    expect(dcsnSameContent(sitDraft(), s, 'news')).toBe(false)
+    expect(dcsnSameContent({ ...sitDraft(), blocks: s.blocks }, s, 'news')).toBe(true)
   })
 })
