@@ -685,3 +685,22 @@ describe('每日清理', () => {
     expect((await stat(dir)).isDirectory()).toBe(true)
   })
 })
+
+describe('上傳到臘腸狗：後台回應的不同形狀（2026-12-11 SIT 實測不是單一 media 物件）', () => {
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108020000009077053e0000000c4944415408d763f8cfc000000301010018dd8db40000000049454e44ae426082', 'hex')
+  afterEach(() => { fake.state.uploadShape = undefined })
+
+  it.each(['ids', 'idsObj', 'dataArr', 'nested'])('%s → 拿到完整 media 物件（只有 id 時去媒體列表查）', async (shape) => {
+    fake.state.uploadShape = shape
+    const session = getDcsnSession(siteCredentials(repo.rows[0]!), KEY)
+    const out = await uploadToDcsn(session, { filename: 'a.png', contentType: 'image/png', data: png })
+    expect(out).toMatchObject({ _id: expect.stringMatching(/^media-/), path: expect.stringContaining('/api/files/'), ext: 'png' })
+  })
+
+  it('認不得的回應 → 中文錯誤，提醒到媒體庫確認', async () => {
+    fake.state.uploadShape = 'garbage'
+    const session = getDcsnSession(siteCredentials(repo.rows[0]!), KEY)
+    await expect(uploadToDcsn(session, { filename: 'a.png', contentType: 'image/png', data: png })).rejects.toThrow('媒體庫確認')
+  })
+})
+

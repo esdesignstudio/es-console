@@ -259,8 +259,16 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
         path: `/api/files/${name}.${ext}`, size: b.data.length, thumbnail_path: `/api/files/thumbnails/${name}.${ext}`,
         upload_time: new Date(ctx.now()).toISOString(), upload_user: req.user!.username,
       }
-      state.media.push(obj)
-      return ctx.send(200, obj)
+      state.media.unshift(obj) // 後台媒體列表新的在前
+      // state.uploadShape：模擬不同版本後台的回應（2026-12-11 SIT 不是回單一物件；後台前端照 id 陣列、{ids}、{data|list|items|metaList|result} 讀）
+      switch (state.uploadShape) {
+        case 'ids': return ctx.send(200, [obj._id])
+        case 'idsObj': return ctx.send(200, { ids: [obj._id] })
+        case 'dataArr': return ctx.send(200, { data: [obj] })
+        case 'nested': return ctx.send(200, { result: { list: [obj._id] } })
+        case 'garbage': return ctx.send(200, { ok: true })
+        default: return ctx.send(200, obj)
+      }
     }),
     'POST /dcsn/category/:categoryId/:type': authed((req, ctx) => {
       const b = (req.body ?? {}) as { name?: unknown, slug?: unknown, order?: unknown, parentId?: unknown }

@@ -184,9 +184,40 @@ export async function uploadToDcsn(session: DcsnSession, file: { filename: strin
     body: { multipart: { field: 'file', filename: file.filename, contentType: file.contentType, data: file.data } },
     timeoutMs: UPLOAD_TIMEOUT_MS,
   })
-  const j = res.json as Record<string, unknown> | null
-  if (!j || typeof j !== 'object' || Array.isArray(j) || typeof j._id !== 'string') throw new ToolError('臘腸狗後台回傳的媒體格式不認得，不確定有沒有上傳成功，請到媒體庫確認。')
-  return j as MediaObject
+  const j = res.json
+  if (isMediaObject(j)) return j
+  // 2026-12-11 SIT 實測：上傳不回單一 media 物件（_id 是檔名，PNG 會轉成 WebP）。後台自己的前端照這些位置找 id：
+  // 陣列本身、ids、data／list／items／metaList／result，再往下一層的 list／items／data。元素是 id 字串或帶 id／_id 的物件。
+  const entries = uploadedEntries(j)
+  const full = entries.find(isMediaObject)
+  if (full) return full
+  const id = entries.map(e => (typeof e === 'string' ? e : isObj(e) ? String(e._id ?? e.id ?? '') : '')).find(Boolean)
+  if (id) {
+    // 只拿到 id：到媒體列表第一頁找回完整物件（新上傳的排在最前面）
+    const list = (await cmsCall(session, 'GET', '/dcsn/media', { query: { page: 1, limit: UPLOAD_LOOKUP_LIMIT } })).json
+    const hit = (isObj(list) && Array.isArray(list.metaList) ? list.metaList : []).find(m => isMediaObject(m) && (m._id === id || m.id === id))
+    if (hit) return hit as MediaObject
+  }
+  throw new ToolError('臘腸狗後台回傳的媒體格式不認得，不確定有沒有上傳成功，請到媒體庫確認。')
+}
+
+const UPLOAD_LOOKUP_LIMIT = 50
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const isMediaObject = (v: unknown): v is MediaObject => isObj(v) && typeof v._id === 'string' && typeof v.path === 'string'
+
+function uploadedEntries(j: unknown): unknown[] {
+  const arr = (v: unknown) => (Array.isArray(v) && v.length ? v : null)
+  if (arr(j)) return j as unknown[]
+  if (!isObj(j)) return []
+  const ids = arr(j.ids)
+  if (ids) return ids
+  for (const k of ['list', 'data', 'items', 'metaList', 'result']) {
+    const direct = arr(j[k])
+    if (direct) return direct
+    const inner = j[k]
+    if (isObj(inner)) for (const k2 of ['list', 'items', 'data']) { const a = arr(inner[k2]); if (a) return a }
+  }
+  return []
 }
 
 // ---- 上傳區 ----
