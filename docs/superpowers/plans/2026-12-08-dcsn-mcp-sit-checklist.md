@@ -34,7 +34,7 @@
 - [x] 10. `read_content` collection 列表：`data.contentList` 的位置、有沒有 `total`、每筆的 `itemId`／`title`／`slug`／`draft` 位置（目前推論在 article 的 default block）。（2026-12-11：contentList 每筆是 `_id`、`article.default.{title,slug}`（dict），從沒發布過的只有 `draft.article.default`，沒草稿時沒有 `draft` key；有 `total`、`currentPage`、`totalPages`。原本解析抓不到，標題與 slug 全空、slug 去重失效 → 已修，去重收已發布與草稿兩種 slug）
 - [ ] 11. `get_schema` 的 category 路徑、`list_media`、`list_categories` 的回應形狀。
 - [ ] 12. 確認 `draft` 欄位在 GET 回應裡的實際形狀，指紋要比對的是正確的欄位。
-- [ ] 13. 草稿最後修改時間的欄位名（草稿摘要用）。
+- [x] 13. 草稿最後修改時間的欄位名（草稿摘要用）。（2026-12-11：SIT 的草稿沒有修改時間欄位，`lastModified` 只在後台有給時才帶；摘要改成只取欄位填的值，不含下拉選項、flexible 範本與 post_meta／post_status 等設定）
 - [ ] 14. 把 `test/dcsn/fixtures/` 三份 schema 換成 SIT 實際 GET（去掉內容）後重跑 `pnpm test`。
 
 ## D. 寫入與草稿

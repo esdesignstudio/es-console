@@ -98,6 +98,28 @@ describe('MCP 寫入工具', () => {
     expect(marks.rows).toHaveLength(1)
   })
 
+  it('草稿摘要只取欄位填的值：不含下拉選項、flexible 範本、post_meta 等集合設定（SIT 形狀）', async () => {
+    const f = (key: string, value: unknown, extra: Record<string, unknown> = {}) => ({ key, value, label: { 'zh-TW': key }, ...extra })
+    const variant = { key: 'caption_block', title: { 'zh-TW': '圖說' }, fields: [f('theme', 'white', { type: 'dropdown', options: [{ label: '白', value: 'white' }, { label: '淺綠', value: 'light_green' }] })] }
+    Object.assign(home(), { draft: {
+      article: [
+        { key: 'default', fields: [f('title', '別人的標題'), f('slug', 'other-slug')] },
+        { key: 'page_blocks', fields: [f('blocks', [{ key: 'editor_block_1', fields: [f('content', '<p>內文第一段</p>')] }], { type: 'flexible', flexible: [variant] })] },
+      ],
+      aside: [
+        { key: 'post_meta', fields: [f('id', 'esg_test'), f('name', { 'zh-TW': '內容頁', en_US: 'Content pages' }), f('prefix', 'https://example.com')] },
+        { key: 'post_status', fields: [f('date_created', null), f('author', 'developer', { type: 'dropdown', options: [] })] },
+        { key: 'seo', fields: [f('og_title', 'SEO 標題'), f('og_image', [])] },
+      ],
+      language: 'zh-TW',
+      visible: true,
+    } })
+    const out = json(await writeHome())
+    expect(out.reason).toBe('foreign_draft')
+    expect(out.draft.preview).toBe('別人的標題 other-slug 內文第一段 SEO 標題')
+    expect(out.draft.lastModified).toBeNull()
+  })
+
   it('有別人的草稿且沒帶 overwrite_draft → 不寫入，回傳草稿摘要', async () => {
     Object.assign(home(), { draft: { article: [{ key: 'default', fields: [{ key: 'title', value: `<p>別人寫的標題</p>${'長'.repeat(300)}` }] }], aside: [], updated_at: '2026-12-01T10:00:00Z' } })
     const out = json(await writeHome())

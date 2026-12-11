@@ -40,22 +40,47 @@ const auditTarget = (t: Pick<ContentTarget, 'siteKey' | 'kind' | 'id' | 'itemId'
 
 // ---- 草稿摘要（擋下時給 AI 看，讓它拿去問 PM）----
 
-function collectText(v: unknown, out: string[], inValue: boolean): void {
+/** 集合層級的設定與系統欄位：每一筆都一樣或不是內容，不放進摘要。 */
+const SUMMARY_SKIP_BLOCKS = new Set(['post_meta', 'post_status', 'icon', 'language'])
+
+const stripHtml = (v: string) => v.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+
+/**
+ * 只收欄位「填的值」：字串、多語 map 的字串；flexible 的值往下收每一筆的欄位值。
+ * 不看 options、flexible 範本、label 等 schema 資訊（2026-12-11 SIT：草稿會帶完整 schema，原本會把下拉選項也收進來）。
+ */
+function collectValue(v: unknown, out: string[]): void {
   if (typeof v === 'string') {
-    if (inValue) out.push(v.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim())
+    const t = stripHtml(v)
+    if (t) out.push(t)
   } else if (Array.isArray(v)) {
-    for (const x of v) collectText(x, out, inValue)
+    for (const x of v) {
+      if (isObj(x) && Array.isArray(x.fields)) collectFields(x.fields, out)
+      else if (typeof x === 'string') collectValue(x, out)
+    }
   } else if (isObj(v)) {
-    for (const [k, x] of Object.entries(v)) collectText(x, out, inValue || k === 'value')
+    for (const x of Object.values(v)) if (typeof x === 'string') collectValue(x, out)
   }
+}
+
+function collectFields(fields: unknown, out: string[]): void {
+  if (!Array.isArray(fields)) return
+  for (const f of fields) if (isObj(f)) collectValue(f.value, out)
+}
+
+function collectBlocks(blocks: unknown, out: string[]): void {
+  const list = Array.isArray(blocks) ? blocks : isObj(blocks) && Array.isArray(blocks.blocks) ? blocks.blocks : []
+  for (const b of list) if (isObj(b) && !SUMMARY_SKIP_BLOCKS.has(String(b.key))) collectFields(b.fields, out)
 }
 
 function draftSummary(get: Record<string, unknown>) {
   const draft = isObj(get.draft) ? get.draft : {}
+  // SIT 的草稿沒有修改時間欄位（2026-12-11 實測），後台有給才帶
   const modified = draft.updated_at ?? draft.updatedAt ?? draft.modified_at ?? get.updated_at ?? get.updatedAt ?? null
   const parts: string[] = []
-  collectText(draft, parts, false)
-  return { lastModified: typeof modified === 'string' ? modified : null, preview: parts.filter(Boolean).join(' ').slice(0, 200) }
+  collectBlocks(draft.article, parts)
+  collectBlocks(draft.aside, parts)
+  return { lastModified: typeof modified === 'string' ? modified : null, preview: parts.join(' ').slice(0, 200) }
 }
 
 const blockedResult = (get: Record<string, unknown>) => ({
@@ -198,7 +223,7 @@ async function createItem(ctx: McpContext, t: ContentTarget, content: ContentBod
 export function registerWriteTools(server: McpServer, ctx: McpContext): void {
   server.registerTool('write_single_draft', {
     title: '寫入單頁草稿',
-    description: `把內容存成單頁（single）的草稿。${WRITE_NOTE}寫之前先用 get_schema、read_content 讀過結構與現有內容；content 是整份取代草稿（article、aside，必要時 blocks），不是只送有改的欄位。若這一筆已經有別人的草稿，會先擋下並回傳草稿摘要（最後修改時間、前 200 字），這時要問 PM 要不要覆蓋，PM 同意再帶 overwrite_draft: true。每次寫入前 console 會先存快照。`,
+    description: `把內容存成單頁（single）的草稿。${WRITE_NOTE}寫之前先用 get_schema、read_content 讀過結構與現有內容；content 是整份取代草稿（article、aside，必要時 blocks），不是只送有改的欄位。若這一筆已經有別人的草稿，會先擋下並回傳草稿摘要（草稿各欄位內容的前 200 字；後台有提供時附最後修改時間），這時要問 PM 要不要覆蓋，PM 同意再帶 overwrite_draft: true。每次寫入前 console 會先存快照。`,
     inputSchema: { site: SITE, id: ID, lang: LANG, content: CONTENT, overwrite_draft: OVERWRITE },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, ({ site, id, lang, content, overwrite_draft }) => runTool(async () => {
