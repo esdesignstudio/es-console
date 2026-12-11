@@ -580,11 +580,24 @@ describe('MCP 工具：媒體與分類節點', () => {
     expect(fake.calls.filter(x => x.path.startsWith('/dcsn/category/') && x.method === 'POST')).toHaveLength(0)
   })
 
-  it('create_category_node：order 沒給時用 1；分類 id 要 encode', async () => {
+  it('create_category_node：order 沒給、這層還沒有節點時用 1；分類 id 要 encode', async () => {
     await call('create_category_node', { site: 'site-a', categoryId: 'c', collection: 'news', lang: 'en_US', name: 'N', slug: 'n' })
     const c = fake.calls.find(x => x.method === 'POST' && x.path === '/dcsn/category/c/news')!
     expect(c.body).toMatchObject({ order: 1 })
     expect(c.body).not.toHaveProperty('parentId')
+  })
+
+  it('create_category_node：order 沒給時排到同一層最後（SIT 的 {data:[…children]} 形狀；子層只看同一個父節點）', async () => {
+    fake.state.categories = { data: [
+      { id: 'a', order: 1, children: [] },
+      { id: 'b', order: 3, children: [{ id: 'b1', order: 7, children: [] }] },
+      { id: 'c', order: 2, children: [] },
+    ] } as never
+    await call('create_category_node', { site: 'site-a', categoryId: 'post_category', collection: 'post', lang: 'zh-TW', name: '頂層', slug: 'top' })
+    await call('create_category_node', { site: 'site-a', categoryId: 'post_category', collection: 'post', lang: 'zh-TW', name: '子層', slug: 'sub', parentId: 'b' })
+    await call('create_category_node', { site: 'site-a', categoryId: 'post_category', collection: 'post', lang: 'zh-TW', name: '指定', slug: 'given', order: 0 })
+    const posts = fake.calls.filter(x => x.method === 'POST' && x.path === '/dcsn/category/post_category/post').map(x => (x.body as { order: number }).order)
+    expect(posts).toEqual([4, 8, 0])
   })
 })
 

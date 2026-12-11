@@ -94,7 +94,7 @@ export function registerMediaTools(server: McpServer, ctx: McpContext): void {
       lang: z.string().min(1).describe('語系，必須是 site_overview 列出的值'),
       name: z.string().min(1).max(100).describe('顯示名稱'),
       slug: z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/, 'slug 只能用英數字、底線與連字號').describe('網址用的代稱（slug）'),
-      order: z.number().int().min(0).optional().describe('排序，數字小的在前；不給就用 1'),
+      order: z.number().int().min(0).optional().describe('排序，數字小的在前；不給就排到同一層的最後'),
       parentId: z.string().min(1).optional().describe('父節點 id；不給就是最上層'),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -105,7 +105,7 @@ export function registerMediaTools(server: McpServer, ctx: McpContext): void {
       // schema-fields.md「第 2 步」：POST /dcsn/category/{categoryId}/{related}?lang=，body {name, slug, order, customFields, parentId?}，回 201 {data:{id}}
       const res = await cmsCall(session, 'POST', `/dcsn/category/${enc(categoryId)}/${enc(collection)}`, {
         query: { lang },
-        body: { json: { name, slug, order: order ?? 1, customFields: {}, ...(parentId ? { parentId } : {}) } },
+        body: { json: { name, slug, order: order ?? await nextOrder(session, categoryId, collection, lang, parentId), customFields: {}, ...(parentId ? { parentId } : {}) } },
       })
       const id = (res.json as { data?: { id?: unknown } } | null)?.data?.id
       if (typeof id !== 'string' || !id) throw new ToolError('臘腸狗後台回傳的分類節點格式不認得，不確定有沒有建立成功，請用 list_categories 確認。')
@@ -116,3 +116,30 @@ export function registerMediaTools(server: McpServer, ctx: McpContext): void {
     })
   }))
 }
+
+/**
+ * 不給 order 時排到同一層的最後（Les 決定，2026-12-11）：SIT 實測後台照送出的 order 存、不會自己排，送 1 會跟第一個節點同號插到前面。
+ * 讀分類樹（{data:[…]} 巢狀 children，或平的陣列帶 parentId）取同一層最大的 order + 1；讀不到就退回 1。
+ */
+async function nextOrder(session: Parameters<typeof cmsCall>[0], categoryId: string, collection: string, lang: string, parentId?: string): Promise<number> {
+  let tree: unknown
+  try {
+    tree = (await cmsCall(session, 'GET', `/dcsn/category/${enc(categoryId)}/${enc(collection)}/tree`, { query: { lang } })).json
+  } catch {
+    return 1
+  }
+  let max = 0
+  const walk = (nodes: unknown, parent: string | null) => {
+    if (!Array.isArray(nodes)) return
+    for (const n of nodes) {
+      if (!n || typeof n !== 'object') continue
+      const o = n as { id?: unknown, order?: unknown, parentId?: unknown, children?: unknown }
+      const p = parent ?? (typeof o.parentId === 'string' ? o.parentId : null)
+      if (p === (parentId ?? null) && typeof o.order === 'number' && Number.isFinite(o.order)) max = Math.max(max, o.order)
+      if (typeof o.id === 'string') walk(o.children, o.id)
+    }
+  }
+  walk(Array.isArray(tree) ? tree : (tree as { data?: unknown } | null)?.data, null)
+  return max + 1
+}
+

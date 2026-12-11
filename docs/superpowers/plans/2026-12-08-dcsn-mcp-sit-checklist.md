@@ -51,7 +51,7 @@
 ## E. 媒體
 
 - [x] 23. 上傳區上傳一張圖 → 用 `upload_dropped_media` 上到 SIT 的媒體庫。（2026-12-11：第一次測出 SIT 上傳回應不是單一 media 物件，工具誤報「格式不認得」但檔案已上傳；29dbe95 改成照後台前端的方式解析、只有 id 時查媒體列表，部署後重測成功。SIT 的媒體 `_id` 是檔名，PNG 會轉成 WebP；alt 只放在回傳物件裡）
-- [x] 24. `create_category_node` 不給 `order` 時後台的行為（目前送 1）。（2026-12-11：在 SIT「文章分類」新增「MCP SIT 分類測試」（`mcp-sit-test`，id `6b1bb4ba7bc483d358e671b8`），後台照送出的 order 1 存，跟「公司新聞」同號，列表排在第 2 個（同號依建立時間）；後台不會自己排到最後）
+- [x] 24. `create_category_node` 不給 `order` 時後台的行為（目前送 1）。（2026-12-11：在 SIT「文章分類」新增「MCP SIT 分類測試」（`mcp-sit-test`，id `6b1bb4ba7bc483d358e671b8`），後台照送出的 order 1 存，跟「公司新聞」同號，列表排在第 2 個（同號依建立時間）；後台不會自己排到最後。Les 決定不給順序時排到同一層最後，已改成讀分類樹取最大 order + 1）
 - [ ] 25. SVG 白名單（Les 決定：白名單解析，不合格整檔拒收）：（2026-12-11 部分：Les 的 5 個真實 SVG 都拿到代碼、沒有誤擋，其中 Frame_87.svg（72KB）與社群符號.svg 已上傳到 SIT；6 個壞 SVG 在上傳區都沒拿到代碼；`upload_media_from_url` 抓內網網址被擋。**抓公開網址上的壞 SVG 還沒測（需要一個公開放壞 SVG 的網址）**）
   - 找 5～10 個客戶真實的 SVG（Figma 匯出、Illustrator「匯出為」與「另存新檔」、Inkscape 存檔、網路上下載的 icon、客戶給的 logo），逐一丟上傳區：應該都能拿到代碼並用 `upload_dropped_media` 上傳成功。被擋的記下錯誤訊息（哪個元素／屬性），回報工程師判斷要不要加進允許清單，不要自行放寬。
   - 上傳區丟含 `<script>`、`onload=`、`<foreignObject>`、`<animate>`、外部 `href`、`<?xml-stylesheet?>` 的 SVG：console 顯示中文原因（指出元素或屬性）、沒有拿到代碼。

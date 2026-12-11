@@ -273,8 +273,10 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
     'POST /dcsn/category/:categoryId/:type': authed((req, ctx) => {
       const b = (req.body ?? {}) as { name?: unknown, slug?: unknown, order?: unknown, parentId?: unknown }
       if (typeof b.name !== 'string' || !b.name || typeof b.slug !== 'string' || !b.slug) return ctx.send(400, { error: 'name and slug are required' })
-      const id = `node-${state.categories.length + 1}`
-      state.categories.push({ id, slug: b.slug, name: b.name, order: b.order, parentId: b.parentId ?? null })
+      // 測試可以把 state.categories 換成 SIT 形狀 {data:[…]}，這時只回 id、不改樹
+      const list = Array.isArray(state.categories) ? state.categories : null
+      const id = `node-${(list?.length ?? 0) + 1}`
+      list?.push({ id, slug: b.slug, name: b.name, order: b.order, parentId: b.parentId ?? null })
       return ctx.send(201, { data: { id } })
     }),
   }
