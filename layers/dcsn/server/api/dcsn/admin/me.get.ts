@@ -1,4 +1,4 @@
-// 前端用來決定要不要顯示「所有連線」：只回自己是不是管理員，不回名單。
+// 前端用來決定要不要顯示「連線 › 所有人」：只回自己是不是管理員，不回名單。
 import { isDcsnAdminSub } from '../../../utils/dcsnAdmin'
 
 export default defineEventHandler(async (event) => {

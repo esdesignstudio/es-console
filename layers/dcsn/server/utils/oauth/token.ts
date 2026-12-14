@@ -10,7 +10,7 @@ export const CODE_TTL_MS = 10 * 60_000
 /**
  * 一次同意（grant）的絕對壽命：從第一次用授權碼換到 token 起算 90 天（授權碼只活 10 分鐘，等同從授權起算）。
  * refresh 換發不延長；到期後 refresh 一律 invalid_grant，要回公司網路重新授權。
- * 這樣離職或停用的 PM 就算還留著連接器，最多 90 天也會斷（另外 admin 可在「所有連線」立即撤銷）。
+ * 這樣離職或停用的 PM 就算還留著連接器，最多 90 天也會斷（另外 admin 可在「連線 › 所有人」立即撤銷）。
  */
 export const GRANT_MAX_AGE_MS = 90 * 24 * 3600_000
 
@@ -81,7 +81,7 @@ export interface TokenRepo {
   touch(hash: string, now: Date): Promise<void>
   /** 某人名下尚未撤銷的 token（含已過期的，由呼叫端判斷）。 */
   listBySub(sub: string): Promise<TokenDoc[]>
-  /** 所有人尚未撤銷、還沒過期的 token（admin「所有連線」用）。 */
+  /** 所有人尚未撤銷、還沒過期的 token（admin「連線 › 所有人」用）。 */
   listLive(now: Date): Promise<TokenDoc[]>
   /** 某個 grant 底下尚未撤銷的 token。 */
   listLiveByGrant(grantId: string): Promise<TokenDoc[]>

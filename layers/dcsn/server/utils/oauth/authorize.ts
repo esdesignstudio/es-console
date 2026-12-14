@@ -1,4 +1,4 @@
-// 授權頁、同意頁、「我的連線」的純邏輯（/oauth/authorize 與 /api/dcsn/oauth、/api/dcsn/connections 都用它）。
+// 授權頁、同意頁、「連線」頁的純邏輯（/oauth/authorize 與 /api/dcsn/oauth、/api/dcsn/connections 都用它）。
 import { randomBytes } from 'node:crypto'
 import { createError } from 'h3'
 import type { AuditInput } from '../../../../../server/utils/audit'

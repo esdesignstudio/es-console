@@ -37,7 +37,7 @@ export interface ConsentRequestView {
   redirectHost: string
 }
 
-/** 「我的連線」一列：同一次同意（grantId）。 */
+/** 「連線」頁一列：同一次同意（grantId）。 */
 export interface ConnectionView {
   grantId: string
   clientName: string
@@ -47,7 +47,7 @@ export interface ConnectionView {
   expiresAt: string | null
 }
 
-/** admin「所有連線」頁的一列：多了使用者。 */
+/** 「連線 › 所有人」分頁（admin）的一列：多了使用者。 */
 export interface AdminConnectionView extends ConnectionView {
   sub: string
   userName: string

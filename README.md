@@ -48,7 +48,7 @@ pnpm build        # 正式建置，輸出 .output/
 | `DCSN_MCP_ENABLED` | 臘腸狗 MCP 總開關，預設 `false`；compose 帶進 `NUXT_DCSN_MCP_ENABLED` |
 | `NUXT_DCSN_SECRET_KEY` | 專用帳號密碼的加密金鑰，至少 32 字元；換掉後所有站台要重新輸入專用帳號密碼 |
 | `NUXT_DCSN_RETENTION_DAYS` | 內容快照與 schema 備份保留天數，預設 90 |
-| `NUXT_DCSN_ADMIN_SUBS` | 臘腸狗管理員的 StudioCore 使用者 id（SSO sub），逗號分隔；空 = 沒有管理員。只有名單內的人能用「所有連線」撤銷別人的連線 |
+| `NUXT_DCSN_ADMIN_SUBS` | 臘腸狗管理員的 StudioCore 使用者 id（SSO sub），逗號分隔；空 = 沒有管理員。只有名單內的人能在「連線 › 所有人」撤銷別人的連線 |
 
 `DEV_FAKE_LOGIN` 只給本機 `pnpm dev`，正式 `.env` 不要放。
 
@@ -150,13 +150,13 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 
 ### 運作方式
 - console「臘腸狗 › 使用說明」（`/dcsn/guide`）是給 PM 的圖解說明：第一次連線的四個步驟（附連接器網址與複製按鈕、claude.ai 與授權頁示意圖）、日常使用、哪些操作要在公司網路。2026-12-14 Les 決定第一次連線只靠這頁簡化，授權流程不變。
-- console 在「臘腸狗」選單管理站台（網址與專用帳號）、連線（管理員另有「所有連線」）、上傳區、內容快照、schema 計畫與備份。AI 讀取任何站台都不用打開；測試站常開，可以直接寫入；正式站要 PM 在 console「打開」才能寫入、發布（預設 7 天，可選 1、4、8 小時、1 天、7 天，到時自動關閉）。這是 2026-12-14 Les 為了減少 PM 來回 console 的次數決定的；代價是連線外洩時，對方能讀到所有站的草稿、能改測試站，正式站仍要打開才寫得進去。
+- console 在「臘腸狗」選單管理站台（網址與專用帳號）、連線（每個人看自己的；管理員多一個「所有人」分頁）、上傳區、內容快照、schema 計畫與備份。AI 讀取任何站台都不用打開；測試站常開，可以直接寫入；正式站要 PM 在 console「打開」才能寫入、發布（預設 7 天，可選 1、4、8 小時、1 天、7 天，到時自動關閉）。這是 2026-12-14 Les 為了減少 PM 來回 console 的次數決定的；代價是連線外洩時，對方能讀到所有站的草稿、能改測試站，正式站仍要打開才寫得進去。
 - AI 工具：讀取（`list_sites`、`site_overview`、`get_schema`、`read_content`、`list_media`、`list_categories`）、寫入（`write_single_draft`、`save_collection_item`、`publish`）、媒體（`upload_media_from_url`、`upload_dropped_media`、`create_category_node`）、schema（`propose_schema_change`、`propose_taxonomy`、`get_plan`、`execute_plan`）。
 - 寫入預設只存草稿；寫入前先存內容快照，可在 console 還原。發布要 PM 明確同意。
 - 改 schema 只能提計畫，由 PM 在 console 核准（計畫 30 分鐘內有效），執行前自動備份，備份可還原。schema 只增不減；另外可以改頁面名稱（rename，即側欄顯示的 meta.name，一樣要核准）。執行與還原時 meta 照 getcontentlist 原樣帶回（SIT 實測側欄讀的就是它）。
 - 上傳區：PM 要放圖時，AI 用 `list_my_drops` 拿到上傳區連結給 PM；PM 丟完回對話說「丟好了」，AI 用 `upload_recent_drops` 把這位 PM 30 分鐘內丟、還沒傳到這個站的檔案全部上傳（2026-12-14 Les 決定，PM 不用複製代碼；更早的檔案不自動上傳，免得把沒用到的舊檔一起帶上去）。每個檔案記下已傳到哪些站台（`uploadedTo`），避免重複上傳。每個檔案仍有 6 碼代碼，PM 給代碼時 AI 用 `upload_dropped_media`。單檔上限 20MB、一次最多 10 檔，7 天後刪除。上傳區頁面仍只能在公司網路開。
 - SVG 安全檢查（`layers/dcsn/server/utils/svgSafety.ts`，白名單解析）：用 saxes 嚴格解析整個檔案，不合格就整檔拒收（不改寫）。只接受 SVG 命名空間裡允許清單內的元素（圖形、結構、漸層、濾鏡、文字、clipPath／mask／pattern／symbol／use 等）與允許清單內的屬性；`href`／`xlink:href` 只能是同檔 `#id`（`<image>` 另外可以內嵌 base64 的 PNG／JPEG／GIF／WebP）；CSS 的 `url()` 只能指向 `#id`。拒收 script、foreignObject、動畫元素、`<a>`、on* 事件屬性、DOCTYPE／ENTITY、xml-stylesheet 等指令、XHTML／MathML／未知命名空間的元素、非 UTF-8。Inkscape（sodipodi、inkscape）與 metadata（rdf、cc、dc）命名空間的元素放行（瀏覽器不處理），其他命名空間的屬性忽略。CSS 先解跳脫再檢查，`<style>` 裡不能有子元素。為了不讓病態檔案卡住整個程序：SVG 單檔上限 5MB（解析前檢查）、巢狀最多 256 層、元素最多 50000 個，CSS 檢查都是線性時間。上傳區、從網址抓、送進媒體庫前各檢查一次。被擋時錯誤訊息會說是哪個元素或屬性，請轉成 PNG。
-- OAuth：access token 1 小時；refresh token 30 天，每次使用都換發新的；授權碼 10 分鐘且只能用一次；只接受 PKCE S256。每條連線（grant）另有**絕對壽命 90 天**（`GRANT_MAX_AGE_MS`，`layers/dcsn/server/utils/oauth/token.ts`），從授權起算，refresh 換發不延長，到期後 claude.ai 會被要求重新連線（要在公司網路內重新按允許）。PM 可在「我的連線」頁撤銷，撤銷後下一次呼叫回 401。
+- OAuth：access token 1 小時；refresh token 30 天，每次使用都換發新的；授權碼 10 分鐘且只能用一次；只接受 PKCE S256。每條連線（grant）另有**絕對壽命 90 天**（`GRANT_MAX_AGE_MS`，`layers/dcsn/server/utils/oauth/token.ts`），從授權起算，refresh 換發不延長，到期後 claude.ai 會被要求重新連線（要在公司網路內重新按允許）。PM 可在「連線」頁中斷自己的連線，撤銷後下一次呼叫回 401。
 - redirect_uri 白名單（`REDIRECT_URI_ALLOWLIST`，`layers/dcsn/server/utils/oauth/clients.ts`）：動態註冊與授權時都檢查，只接受
   - `https://claude.ai/api/mcp/auth_callback`、`https://claude.com/api/mcp/auth_callback`：**完整網址逐字相同**（claude.ai 連接器的回呼；不收其他路徑、子網域、query、結尾斜線、大小寫變形）；
   - `localhost`、`127.0.0.1`、`[::1]` 的 http 或 https、任意埠與路徑（Claude Code 等本機用戶端）。
@@ -174,12 +174,12 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 
 ### PM 停用或離職時
 console 沒有使用者資料庫，PM 的 SSO 帳號停用後，他之前授權的 claude.ai 連線不會自動失效（最多撐到 grant 的 90 天到期）。處理方式：
-1. 停用 SSO 帳號當天，臘腸狗管理員到「臘腸狗 › 所有連線」找到他名下的連線，逐條按「撤銷」。撤銷會記在操作紀錄（`dcsn.oauth.admin_revoke`，不含 token）。
+1. 停用 SSO 帳號當天，臘腸狗管理員到「臘腸狗 › 連線」切到「所有人」，找到他名下的連線，逐條按「撤銷」。撤銷會記在操作紀錄（`dcsn.oauth.admin_revoke`，不含 token）。
 2. 撤銷後他的 claude.ai 下一次呼叫 `/mcp` 會回 401，refresh 也會失敗。
 3. 一併撤銷他的 Figma 外掛 token（見「網頁轉 Figma」）。
 4. 到操作紀錄查他最近 90 天的 `dcsn.*` 操作，確認沒有異常寫入或發布。
 
-管理員名單：`.env` 的 `NUXT_DCSN_ADMIN_SUBS`，逗號分隔的 StudioCore 使用者 id（SSO 的 sub，可從操作紀錄的 actor 查到）。沒設或空字串時沒有人是管理員，「所有連線」頁與 `/api/dcsn/admin/*` 一律 403，側欄也不顯示。改名單要重啟容器。
+管理員名單：`.env` 的 `NUXT_DCSN_ADMIN_SUBS`，逗號分隔的 StudioCore 使用者 id（SSO 的 sub，可從操作紀錄的 actor 查到）。沒設或空字串時沒有人是管理員，「連線」頁不顯示「所有人」分頁，`/api/dcsn/admin/*` 一律 403。改名單要重啟容器。
 
 備援（頁面不能用時，請工程師到 console 主機的 Mongo 直接撤銷）：
 `db.dcsn_oauth_tokens.updateMany({ sub: '<sub>', revokedAt: null }, { $set: { revokedAt: new Date() } })`

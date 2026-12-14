@@ -1,5 +1,5 @@
 // 自己是不是臘腸狗管理員（只拿 true/false，名單只在伺服器端）。
-// 同時設定側欄旗標 consoleNavFlags.dcsnAdmin，讓「所有連線」只對管理員顯示。真正的權限由 API 檢查（非管理員 403）。
+// 同時設定側欄旗標 consoleNavFlags.dcsnAdmin，讓「連線」頁的「所有人」分頁只對管理員顯示。真正的權限由 API 檢查（非管理員 403）。
 export function useDcsnAdmin() {
   const isAdmin = useState<boolean | null>('dcsnIsAdmin', () => null)
   const flags = useState<Record<string, boolean>>('consoleNavFlags', () => ({}))
