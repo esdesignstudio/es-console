@@ -8,6 +8,7 @@ import { slugsOf, summaryOf } from '../../layers/dcsn/server/utils/mcp/tools/rea
 import { encryptSecret } from '../../layers/dcsn/server/utils/secret'
 import { dropDcsnSession } from '../../layers/dcsn/server/utils/session'
 import type { SitesDeps } from '../../layers/dcsn/server/utils/sites'
+import type { DcsnDeps } from '../../layers/dcsn/server/utils/deps'
 import { startFakeDcsn, type FakeDcsn } from './fakeDcsn'
 import { memSiteRepo } from './memRepo'
 
@@ -37,9 +38,9 @@ beforeAll(async () => {
     categories: [{ id: 'c1', label: '分類一', children: [] }],
   })
   const now = Date.now()
-  for (const [key, name, until] of [['open-site', '開著的站', new Date(now + 3600_000)], ['closed-site', '關著的站', null]] as const) {
+  for (const [key, name, until, env] of [['open-site', '開著的站', new Date(now + 3600_000), 'test'], ['closed-site', '關著的站', null, 'prod']] as const) {
     await repo.insert({
-      key, name, env: 'test', backendUrl: fake.base, username: 'dev', passwordEnc: encryptSecret(key === 'open-site' ? PW : PW, KEY),
+      key, name, env, backendUrl: fake.base, username: 'dev', passwordEnc: encryptSecret(key === 'open-site' ? PW : PW, KEY),
       enabledUntil: until, createdBy: { sub: 'u', name: 'U' },
     })
   }
@@ -75,20 +76,31 @@ describe('MCP 唯讀工具', () => {
   it('list_sites 回傳 key、名稱、環境、是否開著，不含帳密與網址', async () => {
     const out = json(await call('list_sites', {}))
     expect(out.sites).toHaveLength(2)
-    expect(out.sites[0]).toMatchObject({ key: 'open-site', name: '開著的站', env: 'test', open: true })
+    expect(out.sites[0]).toMatchObject({ key: 'open-site', name: '開著的站', env: 'test', open: true, writable: true })
     expect(out.sites[0].openUntil).toEqual(expect.any(String))
-    expect(out.sites[1]).toMatchObject({ key: 'closed-site', open: false, openUntil: null })
+    expect(out.sites[1]).toMatchObject({ key: 'closed-site', env: 'prod', open: false, writable: false, openUntil: null })
     const raw = JSON.stringify(out)
     expect(raw).not.toContain(PW)
     expect(raw).not.toContain(fake.base)
     expect(raw).not.toContain('passwordEnc')
   })
 
-  it('站台關閉 → isError 且訊息提到公司網路', async () => {
+  it('讀取不用打開站台（2026-12-14 Les 決定）：關著的正式站也能 site_overview', async () => {
     const r = await call('site_overview', { site: 'closed-site' })
-    expect(r.isError).toBe(true)
-    expect(r.content[0]!.text).toContain('公司網路')
-    expect(r.content[0]!.text).toContain('關著的站')
+    expect(r.isError).toBeFalsy()
+  })
+
+  it('sites.resolve：讀取一律可以；寫入時正式站要打開（訊息提到公司網路），測試站常開', async () => {
+    const deps = { repo, key: KEY, ip: '1.2.3.4' } as unknown as DcsnDeps
+    const sites = buildMcpContext(deps, { sub: 'u', name: 'U' }).sites
+    await expect(sites.resolve('closed-site', 'read')).resolves.toBeTruthy()
+    const e = await sites.resolve('closed-site').catch(x => x as Error)
+    expect(e).toBeInstanceOf(Error)
+    expect((e as Error).message).toContain('公司網路')
+    expect((e as Error).message).toContain('關著的站')
+    const t = await repo.insert({ key: 'test-closed', name: '關著的測試站', env: 'test', backendUrl: fake.base, username: 'dev', passwordEnc: encryptSecret(PW, KEY), enabledUntil: null, createdBy: { sub: 'u', name: 'U' } })
+    await expect(sites.resolve('test-closed')).resolves.toBeTruthy()
+    repo.rows.splice(repo.rows.findIndex(x => x.id === t.id), 1)
   })
 
   it('站台不存在 → isError', async () => {

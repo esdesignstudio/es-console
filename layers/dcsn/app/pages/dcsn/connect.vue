@@ -23,7 +23,7 @@
           </div>
         </div>
         <div class="sc-card-body sc-soft connect-note">
-          連上之後，你在家也能讓 AI 讀寫內容。打開站台、核准 schema、上傳區這些操作，要在公司網路下用 console 操作。
+          連上之後，你在家也能讓 AI 讀取內容、寫入測試站。正式站要寫入或發布，要先在公司網路下用 console 打開（一次最長 7 天）；核准 schema、上傳區也要在公司網路下用 console 操作。
         </div>
       </template>
     </section>

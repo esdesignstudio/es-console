@@ -5,7 +5,7 @@ export const SERVER_INSTRUCTIONS = `你正在協助 PM 管理「臘腸狗」後�
 後台有三種內容類型：single（單頁，例如首頁、關於我們）、collection（集合，例如最新消息、文章，一個集合裡有很多筆）、category（分類，掛在集合上）。
 
 【開始前】
-1. 先呼叫 list_sites 看有哪些站台、哪些已打開。站台沒打開時，請 PM 到 console 的「臘腸狗 › 站台」打開（console 只能在公司網路開），不要反覆重試。
+1. 先呼叫 list_sites 看有哪些站台。讀取任何站台都不用打開；writable 為 false 的正式站不能寫入、發布，要寫時請 PM 到 console 的「臘腸狗 › 站台」打開（console 只能在公司網路開），不要反覆重試。
 2. 呼叫 site_overview 取得該站的語系清單與內容類型清單。語系只能用清單裡的值，大小寫、連字號與底線都要一致（例如 zh-TW、en_US 或 en-US 以清單為準）；不要憑記憶寫。PM 沒說要哪個語系時先問。
 3. 不確定的測試或假資料：先問 PM 是不是測試資料，是的話標題前面要加 [TEST DOC #01] 之類的記號，方便之後清掉。
 
@@ -40,7 +40,7 @@ export const UPLOAD_PROMPT = (a: { site: string, page: string, source_descriptio
 內容來源：${a.source_description}
 
 請依序做：
-1. list_sites 確認站台「${a.site}」已打開；沒打開就請我到 console 打開，先停下來。
+1. list_sites 確認站台「${a.site}」可以寫入（writable）；不行就請我到 console 打開，先停下來。
 2. site_overview 取得語系與內容類型清單，確認「${a.page}」存在，並問我這次要寫哪個語系（用清單裡的值）。同時問我這是不是測試或假資料（是的話標題前加 [TEST DOC #01]）。
 3. get_schema 與 read_content 讀取「${a.page}」的欄位結構與現有內容；若有未發布的草稿，先告訴我並讓我決定。
 4. 把來源內容整理成「章節 ↔ 區塊類型」的對照表給我確認；圖片缺的話問我要從媒體庫挑（list_media）、上傳新圖，還是先用佔位。我確認前不要寫入。
@@ -56,7 +56,7 @@ export const SPLIT_PROMPT = (a: { site: string, collection: string, source_descr
 原則：文字一律照原文，不改寫、不翻譯、不摘要、不補字；原文沒有的欄位留空，記進最後的核對清單。一次只寫一筆，寫完驗證再寫下一筆（同時新增多筆會互相衝突）。
 
 請依序做：
-1. list_sites 確認站台已打開；site_overview 取得語系，問我要寫哪個語系。
+1. list_sites 確認站台可以寫入（writable）；site_overview 取得語系，問我要寫哪個語系。
 2. 把「${a.collection}」現有的每一筆都讀出來（read_content 一直翻頁到回傳的 hasMore 為 false，記下 itemId、標題、slug、有沒有草稿）。
 3. get_schema 看這個集合的欄位與區塊。
 4. 依來源文件的目錄與章節切頁，列出整份計畫給我確認一次：每一頁的標題、對應來源頁碼（用 PDF 頁碼，不是目錄印的頁碼）、新增還是對應既有頁（標題相同才算同一頁，不確定就當新增，不要猜著覆蓋）、slug（跟既有的重複就加 -2、-3）、要放哪些照片。文件有但架構裡沒有的章節（附錄、對照表、聲明書等）列在「未分配」問我。既有頁若有未發布的草稿，問我要保留、覆蓋還是改成新增。

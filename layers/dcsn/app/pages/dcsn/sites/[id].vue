@@ -7,7 +7,8 @@
         <h1 class="sc-page-title">{{ site?.name || id }}</h1>
         <span v-if="site" class="sc-code">{{ site.key }}</span>
         <span v-if="site" class="sc-badge" :class="site.env === 'prod' ? 'sc-badge-rose' : 'sc-badge-sky'">{{ site.env === 'prod' ? '正式' : '測試' }}</span>
-        <span v-if="site" class="sc-badge" :class="site.open ? 'sc-badge-brand' : 'sc-badge-neutral'">{{ site.open ? `開著到 ${untilText(site.enabledUntil)}` : '關閉' }}</span>
+        <span v-if="site && site.env === 'test'" class="sc-badge sc-badge-brand">常開</span>
+        <span v-else-if="site" class="sc-badge" :class="site.open ? 'sc-badge-brand' : 'sc-badge-neutral'">{{ site.open ? `可寫入到 ${untilText(site.enabledUntil)}` : '只能讀取' }}</span>
       </div>
     </div>
 
@@ -34,10 +35,13 @@
       <section class="sc-card">
         <div class="sc-card-head"><h2 class="sc-card-title">開關</h2></div>
         <div class="sc-card-body space-y-3">
-          <p class="sc-soft">
-            {{ site.open ? `目前開著，到 ${untilText(site.enabledUntil)} 自動關閉。` : '目前關閉，AI 無法使用這個站台。' }}
+          <p v-if="site.env === 'test'" class="sc-soft">
+            測試站常開：AI 隨時可以讀取、寫入。改成正式站後，要打開才能寫入。
           </p>
-          <div class="flex flex-wrap items-center gap-2">
+          <p v-else class="sc-soft">
+            {{ site.open ? `目前可以寫入，到 ${untilText(site.enabledUntil)} 自動關閉。` : '目前關閉：AI 只能讀取，不能寫入或發布。' }}
+          </p>
+          <div v-if="site.env !== 'test'" class="flex flex-wrap items-center gap-2">
             <USelect v-model="hours" :items="[...HOUR_OPTIONS]" value-key="value" class="w-28" />
             <UButton :label="site.open ? '延長' : '打開'" :loading="toggling" :disabled="toggling" @click="open" />
             <UButton v-if="site.open" variant="outline" color="neutral" label="關閉" :disabled="toggling" @click="close" />
@@ -51,7 +55,7 @@
 
 <script setup lang="ts">
 import type { SitePatchInput, SiteView } from '../../../../shared/types'
-import { HOUR_OPTIONS, untilText } from '../../../utils/dcsnTime'
+import { DEFAULT_HOURS, HOUR_OPTIONS, hoursLabel, untilText, type OpenHours } from '../../../utils/dcsnTime'
 
 const route = useRoute()
 const id = computed(() => String(route.params.id))
@@ -63,7 +67,7 @@ const site = ref<SiteView | null>(null)
 const loading = ref(true)
 const saving = ref(false)
 const toggling = ref(false)
-const hours = ref<1 | 4 | 8>(4)
+const hours = ref<OpenHours>(DEFAULT_HOURS)
 const form = reactive({ name: '', env: 'test' as 'test' | 'prod', backendUrl: '', username: '', password: '' })
 
 function fillForm(s: SiteView) {
@@ -111,7 +115,7 @@ async function save() {
 async function open() {
   if (!site.value) return
   if (site.value.env === 'prod') {
-    const ok = await confirm({ title: '打開正式站？', message: `打開後 ${hours.value} 小時內，AI 可以讀寫這個正式站的內容。`, confirmText: '打開', color: 'warning' })
+    const ok = await confirm({ title: '打開正式站？', message: `打開後 ${hoursLabel(hours.value)}內，AI 可以寫入、發布這個正式站的內容。`, confirmText: '打開', color: 'warning' })
     if (!ok) return
   }
   toggling.value = true

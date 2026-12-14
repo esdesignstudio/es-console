@@ -5,7 +5,7 @@ import type { SiteView } from '../../../shared/types'
 import type { DcsnDeps } from '../deps'
 import { DcsnHttpError, type DcsnResponse } from '../http'
 import { DcsnAuthError, getDcsnSession, type DcsnSession } from '../session'
-import { isSiteOpen } from '../enabled'
+import { canWrite } from '../enabled'
 import { siteCredentials, toSiteView } from '../sites'
 
 export interface McpContext {
@@ -15,8 +15,8 @@ export interface McpContext {
   origin: string
   sites: {
     list(): Promise<SiteView[]>
-    /** 站台不存在或沒打開就丟 ToolError。 */
-    resolve(key: string): Promise<{ site: SiteView, session: DcsnSession }>
+    /** 站台不存在就丟 ToolError；mode 是 write（預設）時，正式站沒打開也丟 ToolError。讀取不用打開。 */
+    resolve(key: string, mode?: 'read' | 'write'): Promise<{ site: SiteView, session: DcsnSession }>
   }
   deps: DcsnDeps
 }
@@ -47,11 +47,11 @@ export function buildMcpContext(
         const at = now()
         return (await deps.repo.list()).map(s => toSiteView(s, at))
       },
-      async resolve(key) {
+      async resolve(key, mode = 'write') {
         const doc = await deps.repo.findByKey(String(key))
         if (!doc) throw new ToolError(`找不到站台「${text(String(key))}」。請先呼叫 list_sites 確認站台代號。`)
-        if (!isSiteOpen(doc, now())) {
-          throw new ToolError(`站台「${doc.name}」目前沒有打開。請到 console 的「臘腸狗 › 站台」打開（console 只能在公司網路開）。`)
+        if (mode === 'write' && !canWrite(doc, now())) {
+          throw new ToolError(`正式站「${doc.name}」目前沒有打開，只能讀取、不能寫入。請 PM 到 console 的「臘腸狗 › 站台」打開（console 只能在公司網路開，一次最長 7 天）。`)
         }
         return { site: toSiteView(doc, now()), session: getDcsnSession(siteCredentials(doc), deps.key) }
       },

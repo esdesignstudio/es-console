@@ -12,4 +12,10 @@ export const HOUR_OPTIONS = [
   { label: '1 小時', value: 1 },
   { label: '4 小時', value: 4 },
   { label: '8 小時', value: 8 },
+  { label: '1 天', value: 24 },
+  { label: '7 天', value: 168 },
 ] as const
+
+export type OpenHours = typeof HOUR_OPTIONS[number]['value']
+export const DEFAULT_HOURS: OpenHours = 168
+export const hoursLabel = (h: OpenHours): string => HOUR_OPTIONS.find(o => o.value === h)?.label ?? `${h} 小時`

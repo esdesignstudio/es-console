@@ -6,7 +6,7 @@ import type { AuditInput } from '../../../../server/utils/audit'
 import { diffChanges } from '../../../../server/utils/audit'
 import { assertPublicUrl } from '../../../tools/server/utils/ssrf'
 import type { DcsnEnv, SiteCreateInput, SitePatchInput, SiteView } from '../../shared/types'
-import { OPEN_HOURS, isSiteOpen } from './enabled'
+import { OPEN_HOURS, canWrite, isSiteOpen, type OpenHours } from './enabled'
 import { decryptSecret, encryptSecret } from './secret'
 import { DcsnSession, dropDcsnSession, type SiteCredentials } from './session'
 
@@ -80,6 +80,7 @@ export function toSiteView(doc: SiteDoc, now: Date = new Date()): SiteView {
   return {
     id: doc.id, key: doc.key, name: doc.name, env: doc.env, backendUrl: doc.backendUrl, username: doc.username,
     open: isSiteOpen(doc, now),
+    writable: canWrite(doc, now),
     enabledUntil: doc.enabledUntil ? doc.enabledUntil.toISOString() : null,
     createdBy: { sub: doc.createdBy.sub, name: doc.createdBy.name },
     updatedAt: doc.updatedAt.toISOString(),
@@ -125,14 +126,14 @@ export function parseDcsnPatchBody(body: unknown): SitePatchInput {
   return out
 }
 
-export function parseDcsnHours(body: unknown): 1 | 4 | 8 {
+export function parseDcsnHours(body: unknown): OpenHours {
   const h = isObj(body) ? body.hours : undefined
   return assertHours(h)
 }
 
-function assertHours(h: unknown): 1 | 4 | 8 {
-  if (!(OPEN_HOURS as readonly unknown[]).includes(h)) throw bad('開啟時數只能是 1、4 或 8 小時')
-  return h as 1 | 4 | 8
+function assertHours(h: unknown): OpenHours {
+  if (!(OPEN_HOURS as readonly unknown[]).includes(h)) throw bad('開啟時數只能是 1、4、8 小時、1 天（24）或 7 天（168）')
+  return h as OpenHours
 }
 
 // ---- 共用 ----
@@ -246,7 +247,7 @@ export async function updateDcsnSite(d: SitesDeps, id: string, patch: SitePatchI
   })
 }
 
-export async function openDcsnSite(d: SitesDeps, id: string, hours: 1 | 4 | 8): Promise<SiteView> {
+export async function openDcsnSite(d: SitesDeps, id: string, hours: OpenHours): Promise<SiteView> {
   const h = assertHours(hours)
   const before = await mustFind(d, id)
   return audited(d, { action: 'dcsn.site.open', target: before.key }, async () => {

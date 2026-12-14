@@ -10,6 +10,8 @@ export interface SiteView {
   backendUrl: string
   username: string
   open: boolean
+  /** AI 能不能寫入：測試站常開；正式站要在打開期間。讀取不受影響。 */
+  writable: boolean
   enabledUntil: string | null
   createdBy: { sub: string, name: string }
   updatedAt: string

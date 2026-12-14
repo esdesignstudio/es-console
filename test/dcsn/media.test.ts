@@ -516,7 +516,7 @@ describe('MCP 工具：媒體與分類節點', () => {
   })
 
   it('upload_media_from_url：站台沒打開 / 網址被擋 → 錯誤、不上傳；被擋的有記 error', async () => {
-    const closed = await repo.insert({ key: 'closed', name: '關著', env: 'test', backendUrl: fake.base, username: 'dev', passwordEnc: encryptSecret(PW, KEY), enabledUntil: null, createdBy: { sub: 'u', name: 'U' } })
+    const closed = await repo.insert({ key: 'closed', name: '關著', env: 'prod', backendUrl: fake.base, username: 'dev', passwordEnc: encryptSecret(PW, KEY), enabledUntil: null, createdBy: { sub: 'u', name: 'U' } })
     const r1 = await call('upload_media_from_url', { site: 'closed', url: url('/img/ok.png') })
     expect(r1.isError).toBe(true)
     const r2 = await call('upload_media_from_url', { site: 'site-a', url: url('/img/to-internal') })

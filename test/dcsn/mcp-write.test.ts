@@ -35,7 +35,7 @@ beforeAll(async () => {
     collections: {},
   })
   await repo.insert({ key: 'site-a', name: '站 A', env: 'test', backendUrl: fake.base, username: 'dev', passwordEnc: encryptSecret(PW, KEY), enabledUntil: new Date(Date.now() + 3600_000), createdBy: { sub: 'u', name: 'U' } })
-  await repo.insert({ key: 'site-closed', name: '關著', env: 'test', backendUrl: fake.base, username: 'dev', passwordEnc: encryptSecret(PW, KEY), enabledUntil: null, createdBy: { sub: 'u', name: 'U' } })
+  await repo.insert({ key: 'site-closed', name: '關著', env: 'prod', backendUrl: fake.base, username: 'dev', passwordEnc: encryptSecret(PW, KEY), enabledUntil: null, createdBy: { sub: 'u', name: 'U' } })
 })
 afterAll(() => fake.close())
 

@@ -28,10 +28,12 @@
             <td><span class="sc-code">{{ s.key }}</span></td>
             <td><span class="sc-badge" :class="s.env === 'prod' ? 'sc-badge-rose' : 'sc-badge-sky'">{{ s.env === 'prod' ? '正式' : '測試' }}</span></td>
             <td>
-              <span class="sc-badge" :class="s.open ? 'sc-badge-brand' : 'sc-badge-neutral'">{{ s.open ? `開著到 ${untilText(s.enabledUntil)}` : '關閉' }}</span>
+              <span v-if="s.env === 'test'" class="sc-badge sc-badge-brand">常開</span>
+              <span v-else class="sc-badge" :class="s.open ? 'sc-badge-brand' : 'sc-badge-neutral'">{{ s.open ? `可寫入到 ${untilText(s.enabledUntil)}` : '只能讀取' }}</span>
             </td>
             <td @click.stop>
-              <div class="flex items-center gap-2">
+              <span v-if="s.env === 'test'" class="sc-soft text-sm">測試站不用打開</span>
+              <div v-else class="flex items-center gap-2">
                 <USelect v-model="hours[s.id]" :items="[...HOUR_OPTIONS]" value-key="value" class="w-28" />
                 <UButton size="sm" :label="s.open ? '延長' : '打開'" :loading="busy === s.id" :disabled="busy === s.id" @click="open(s)" />
                 <UButton v-if="s.open" size="sm" variant="outline" color="neutral" label="關閉" :disabled="busy === s.id" @click="close(s)" />
@@ -73,7 +75,7 @@
 
 <script setup lang="ts">
 import type { SiteView } from '../../../../shared/types'
-import { HOUR_OPTIONS, untilText } from '../../../utils/dcsnTime'
+import { DEFAULT_HOURS, HOUR_OPTIONS, hoursLabel, untilText, type OpenHours } from '../../../utils/dcsnTime'
 
 const svc = useDcsn()
 const toast = useToast()
@@ -81,7 +83,7 @@ const { confirm } = useConfirm()
 const sites = ref<SiteView[]>([])
 const loading = ref(true)
 const busy = ref('')
-const hours = reactive<Record<string, 1 | 4 | 8>>({})
+const hours = reactive<Record<string, OpenHours>>({})
 const createOpen = ref(false)
 const creating = ref(false)
 const form = reactive({ key: '', name: '', env: 'test' as 'test' | 'prod', backendUrl: '', username: '', password: '' })
@@ -92,7 +94,7 @@ async function load() {
   loading.value = true
   try {
     sites.value = await svc.listSites()
-    for (const s of sites.value) hours[s.id] ??= 4
+    for (const s of sites.value) hours[s.id] ??= DEFAULT_HOURS
   }
   catch { /* useApi 已顯示錯誤 */ }
   finally { loading.value = false }
@@ -104,9 +106,9 @@ function replace(s: SiteView) {
 }
 
 async function open(s: SiteView) {
-  const h = hours[s.id] ?? 4
+  const h = hours[s.id] ?? DEFAULT_HOURS
   if (s.env === 'prod') {
-    const ok = await confirm({ title: '打開正式站？', message: `打開後 ${h} 小時內，AI 可以讀寫「${s.name}」的內容。`, confirmText: '打開', color: 'warning' })
+    const ok = await confirm({ title: '打開正式站？', message: `打開後 ${hoursLabel(h)}內，AI 可以寫入、發布「${s.name}」的內容。`, confirmText: '打開', color: 'warning' })
     if (!ok) return
   }
   busy.value = s.id

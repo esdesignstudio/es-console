@@ -114,7 +114,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext): void {
     inputSchema: {},
     annotations: READ_ONLY,
   }, () => runTool(async () => ({
-    sites: (await ctx.sites.list()).map(s => ({ key: s.key, name: s.name, env: s.env, open: s.open, openUntil: s.open ? s.enabledUntil : null })),
+    sites: (await ctx.sites.list()).map(s => ({ key: s.key, name: s.name, env: s.env, open: s.open, writable: s.writable, openUntil: s.open ? s.enabledUntil : null })),
   })))
 
   server.registerTool('site_overview', {
@@ -123,7 +123,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext): void {
     inputSchema: { site: SITE },
     annotations: READ_ONLY,
   }, ({ site }) => runTool(async () => {
-    const { session } = await ctx.sites.resolve(site)
+    const { session } = await ctx.sites.resolve(site, 'read')
     const languages = await languagesOf(session)
     const list = (await cmsCall(session, 'GET', '/dcsn/getcontentlist', { query: { type: 'all' } })).json
     return { languages, contentTypes: contentTypesOf(list) }
@@ -135,7 +135,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext): void {
     inputSchema: { site: SITE, kind: KIND_ALL, id: z.string().min(1).describe('內容類型 id，由 site_overview 取得') },
     annotations: READ_ONLY,
   }, ({ site, kind, id }) => runTool(async () => {
-    const { session } = await ctx.sites.resolve(site)
+    const { session } = await ctx.sites.resolve(site, 'read')
     return (await cmsCall(session, 'GET', `/dcsn/schema/${kind}/${enc(id)}`)).json
   }))
 
@@ -152,7 +152,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext): void {
     },
     annotations: READ_ONLY,
   }, ({ site, kind, id, lang, itemId, page }) => runTool(async () => {
-    const { session } = await ctx.sites.resolve(site)
+    const { session } = await ctx.sites.resolve(site, 'read')
     await assertLang(session, lang)
     if (kind === 'single') {
       const j = (await cmsCall(session, 'GET', `/dcsn/single/${enc(id)}`, { query: { lang } })).json
@@ -181,7 +181,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext): void {
     inputSchema: { site: SITE, page: z.number().int().min(1).optional().describe('頁碼，從 1 開始，預設 1') },
     annotations: READ_ONLY,
   }, ({ site, page }) => runTool(async () => {
-    const { session } = await ctx.sites.resolve(site)
+    const { session } = await ctx.sites.resolve(site, 'read')
     const p = page ?? 1
     const j = (await cmsCall(session, 'GET', '/dcsn/media', { query: { page: p, limit: MEDIA_LIMIT } })).json
     const o = isObj(j) ? j : {}
@@ -205,7 +205,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext): void {
     },
     annotations: READ_ONLY,
   }, ({ site, categoryId, collection, lang }) => runTool(async () => {
-    const { session } = await ctx.sites.resolve(site)
+    const { session } = await ctx.sites.resolve(site, 'read')
     await assertLang(session, lang)
     return (await cmsCall(session, 'GET', `/dcsn/category/${enc(categoryId)}/${enc(collection)}/tree`, { query: { lang } })).json
   }))

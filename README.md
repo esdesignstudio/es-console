@@ -149,7 +149,7 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 讓 claude.ai 透過遠端 MCP（`https://console.e-s.tw/mcp`）協助 PM 讀取與上稿臘腸狗（dcsn CMS）站台。**部署、改 nginx、開總開關都要 Les 明確同意。**
 
 ### 運作方式
-- console 在「臘腸狗」選單管理站台（網址與專用帳號）、連線（管理員另有「所有連線」）、上傳區、內容快照、schema 計畫與備份。每個站台預設關閉，PM 要在 console「打開」才能被 AI 操作（預設 4 小時，可選 1、4、8 小時，到時自動關閉）。
+- console 在「臘腸狗」選單管理站台（網址與專用帳號）、連線（管理員另有「所有連線」）、上傳區、內容快照、schema 計畫與備份。AI 讀取任何站台都不用打開；測試站常開，可以直接寫入；正式站要 PM 在 console「打開」才能寫入、發布（預設 7 天，可選 1、4、8 小時、1 天、7 天，到時自動關閉）。這是 2026-12-14 Les 為了減少 PM 來回 console 的次數決定的；代價是連線外洩時，對方能讀到所有站的草稿、能改測試站，正式站仍要打開才寫得進去。
 - AI 工具：讀取（`list_sites`、`site_overview`、`get_schema`、`read_content`、`list_media`、`list_categories`）、寫入（`write_single_draft`、`save_collection_item`、`publish`）、媒體（`upload_media_from_url`、`upload_dropped_media`、`create_category_node`）、schema（`propose_schema_change`、`propose_taxonomy`、`get_plan`、`execute_plan`）。
 - 寫入預設只存草稿；寫入前先存內容快照，可在 console 還原。發布要 PM 明確同意。
 - 改 schema 只能提計畫，由 PM 在 console 核准（計畫 30 分鐘內有效），執行前自動備份，備份可還原。schema 只增不減；另外可以改頁面名稱（rename，即側欄顯示的 meta.name，一樣要核准）。執行與還原時 meta 照 getcontentlist 原樣帶回（SIT 實測側欄讀的就是它）。
