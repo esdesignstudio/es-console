@@ -149,6 +149,7 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 讓 claude.ai 透過遠端 MCP（`https://console.e-s.tw/mcp`）協助 PM 讀取與上稿臘腸狗（dcsn CMS）站台。**部署、改 nginx、開總開關都要 Les 明確同意。**
 
 ### 運作方式
+- console「臘腸狗 › 使用說明」（`/dcsn/guide`）是給 PM 的圖解說明：第一次連線的四個步驟（附連接器網址與複製按鈕、claude.ai 與授權頁示意圖）、日常使用、哪些操作要在公司網路。2026-12-14 Les 決定第一次連線只靠這頁簡化，授權流程不變。
 - console 在「臘腸狗」選單管理站台（網址與專用帳號）、連線（管理員另有「所有連線」）、上傳區、內容快照、schema 計畫與備份。AI 讀取任何站台都不用打開；測試站常開，可以直接寫入；正式站要 PM 在 console「打開」才能寫入、發布（預設 7 天，可選 1、4、8 小時、1 天、7 天，到時自動關閉）。這是 2026-12-14 Les 為了減少 PM 來回 console 的次數決定的；代價是連線外洩時，對方能讀到所有站的草稿、能改測試站，正式站仍要打開才寫得進去。
 - AI 工具：讀取（`list_sites`、`site_overview`、`get_schema`、`read_content`、`list_media`、`list_categories`）、寫入（`write_single_draft`、`save_collection_item`、`publish`）、媒體（`upload_media_from_url`、`upload_dropped_media`、`create_category_node`）、schema（`propose_schema_change`、`propose_taxonomy`、`get_plan`、`execute_plan`）。
 - 寫入預設只存草稿；寫入前先存內容快照，可在 console 還原。發布要 PM 明確同意。

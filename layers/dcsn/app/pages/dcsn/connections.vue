@@ -30,7 +30,7 @@
             </td>
           </tr>
           <tr v-if="!loading && !items.length">
-            <td colspan="5" class="py-8 text-center sc-soft">目前沒有連線</td>
+            <td colspan="5" class="py-8 text-center sc-soft">目前沒有連線。第一次使用請看 <NuxtLink to="/dcsn/guide" class="underline">使用說明</NuxtLink>。</td>
           </tr>
         </tbody>
       </table>
