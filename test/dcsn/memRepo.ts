@@ -155,7 +155,11 @@ export function memDropRepo(opts: { collide?: number } = {}): DropRepo & { rows:
       repo.attempts++
       if (collide > 0) { collide--; return null }
       if (m.find(r => r.code === doc.code)) return null
-      return m.insert({ ...doc, createdAt: new Date() })
+      return m.insert({ ...doc, createdAt: new Date(), uploadedTo: [] })
+    },
+    markUploaded: async (id: string, siteKey: string) => {
+      const r = m.find(x => x.id === id)
+      if (r && !r.uploadedTo.includes(siteKey)) r.uploadedTo.push(siteKey)
     },
     findByCode: async (code: string, now: Date) => m.find(r => r.code === code && r.expiresAt > now),
     listByOwner: async (sub: string, now: Date) => m.filter(r => r.ownerSub === sub && r.expiresAt > now),

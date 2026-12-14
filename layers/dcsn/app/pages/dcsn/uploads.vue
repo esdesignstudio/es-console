@@ -1,4 +1,4 @@
-<!-- 臘腸狗 › 上傳區：把檔案丟進來拿 6 碼代碼，在 AI 對話裡引用（7 天後自動刪除）-->
+<!-- 臘腸狗 › 上傳區：把檔案丟進來，回 AI 對話說「丟好了」，AI 會把 30 分鐘內丟的檔案傳到站台（7 天後自動刪除）-->
 <template>
   <div class="sc-page">
     <div class="sc-page-head">
@@ -28,7 +28,8 @@
           <UButton v-if="uploading" loading size="sm" variant="outline" color="neutral" label="上傳中" @click.stop />
         </div>
         <input ref="picker" type="file" class="hidden" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml,application/pdf" @change="onPick">
-        <p class="sc-soft mt-3">上傳後，在 Claude 裡說：「用代碼 {{ example }} 的圖」，AI 就會把檔案放進臘腸狗的媒體庫。代碼只有你自己能用。</p>
+        <p class="sc-name-main mt-3">丟完回到 Claude 對話說「丟好了」，AI 會把你 30 分鐘內丟的檔案放進站台的媒體庫，不用複製代碼。</p>
+        <p class="sc-soft mt-1">要用更早丟的檔案，在對話裡說「用代碼 {{ example }} 的圖」。代碼只有你自己能用。</p>
       </div>
     </div>
 
@@ -39,6 +40,7 @@
             <th>代碼</th>
             <th>檔名</th>
             <th>大小</th>
+            <th>已傳到</th>
             <th>到期</th>
             <th />
           </tr>
@@ -48,6 +50,10 @@
             <td class="sc-nowrap"><span class="sc-code">{{ d.code }}</span></td>
             <td><span class="sc-name-main">{{ d.filename }}</span></td>
             <td class="sc-nowrap">{{ sizeText(d.size) }}</td>
+            <td>
+              <span v-for="k in d.uploadedTo" :key="k" class="sc-code mr-1">{{ k }}</span>
+              <span v-if="!d.uploadedTo?.length" class="sc-soft">還沒用</span>
+            </td>
             <td class="sc-nowrap">{{ timeText(d.expiresAt) }}</td>
             <td class="text-right">
               <div class="flex items-center justify-end gap-2">
@@ -57,7 +63,7 @@
             </td>
           </tr>
           <tr v-if="!loading && !items.length">
-            <td colspan="5" class="py-8 text-center sc-soft">目前沒有檔案</td>
+            <td colspan="6" class="py-8 text-center sc-soft">目前沒有檔案</td>
           </tr>
         </tbody>
       </table>

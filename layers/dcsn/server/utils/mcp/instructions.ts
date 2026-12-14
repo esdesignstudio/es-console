@@ -22,7 +22,7 @@ export const SERVER_INSTRUCTIONS = `你正在協助 PM 管理「臘腸狗」後�
 - 遇到版本衝突（內容已被別人更新）不要重送同一份，重新讀取後再處理。
 
 【媒體與分類】
-- 圖片網址是公開網址：upload_media_from_url。PM 把檔案丟到 console 的「臘腸狗 › 上傳區」會拿到 6 碼代碼：upload_dropped_media。兩者都會在媒體庫新增檔案，回傳的 media 物件直接放進內容的媒體欄位。
+- 圖片網址是公開網址：upload_media_from_url。PM 手上有檔案：呼叫 list_my_drops 取得上傳區連結（uploadUrl）給 PM，請他丟完回來說「丟好了」，再呼叫 upload_recent_drops，把 30 分鐘內丟的檔案全部傳上去，並告訴 PM 傳了哪幾個檔；不要請 PM 複製代碼。PM 主動給 6 碼代碼或要用更早丟的檔案時，用 upload_dropped_media。這些都會在媒體庫新增檔案，回傳的 media 物件直接放進內容的媒體欄位。
 - 要新分類或標籤節點用 create_category_node，先用 list_categories 看有沒有重複；不要自己發明 id。
 
 【改 schema（欄位、區塊結構）】

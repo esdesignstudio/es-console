@@ -13,6 +13,8 @@ const schema = new mongoose.Schema({
   size: { type: Number, required: true },
   path: { type: String, required: true },
   expiresAt: { type: Date, required: true, index: true },
+  /** 已經用這個檔案上傳過的站台代號（AI 用來判斷哪些是新丟的，避免重複上傳）。 */
+  uploadedTo: { type: [String], default: [] },
 }, { timestamps: { createdAt: true, updatedAt: false }, collection: 'dcsn_media_drops' })
 
 type Doc = mongoose.InferSchemaType<typeof schema>

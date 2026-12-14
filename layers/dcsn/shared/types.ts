@@ -59,7 +59,10 @@ export interface DropView {
   filename: string
   contentType: string
   size: number
+  createdAt: string
   expiresAt: string
+  /** 已經用這個檔案上傳過的站台代號。 */
+  uploadedTo: string[]
 }
 
 export type SchemaPlanKind = 'single' | 'collection' | 'category'

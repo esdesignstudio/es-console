@@ -145,7 +145,7 @@ export function mongoSnapshotRepo(): SnapshotRepo {
 
 const dropOf = (r: any): DropDoc => ({
   id: String(r._id), code: r.code, ownerSub: r.ownerSub, ownerName: r.ownerName ?? '', filename: r.filename, contentType: r.contentType,
-  size: r.size, path: r.path, expiresAt: r.expiresAt, createdAt: r.createdAt,
+  size: r.size, path: r.path, expiresAt: r.expiresAt, createdAt: r.createdAt, uploadedTo: Array.isArray(r.uploadedTo) ? r.uploadedTo.map(String) : [],
 })
 
 export function mongoDropRepo(): DropRepo {
@@ -176,6 +176,11 @@ export function mongoDropRepo(): DropRepo {
       if (!mongoose.isValidObjectId(id)) return
       await connectDb()
       await MediaDrop.deleteOne({ _id: id })
+    },
+    async markUploaded(id, siteKey) {
+      if (!mongoose.isValidObjectId(id)) return
+      await connectDb()
+      await MediaDrop.updateOne({ _id: id }, { $addToSet: { uploadedTo: siteKey } })
     },
   }
 }

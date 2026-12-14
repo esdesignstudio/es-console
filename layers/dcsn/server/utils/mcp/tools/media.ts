@@ -5,7 +5,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { AuditInput } from '../../../../../../server/utils/audit'
 import { DcsnHttpError } from '../../http'
-import { fetchPublicImage, MediaFetchError, readOwnDrop, uploadToDcsn, type MediaObject } from '../../media'
+import { fetchPublicImage, isRecentDrop, MediaFetchError, readOwnDrop, RECENT_DROP_MINUTES, uploadToDcsn, viewOf, type DropDoc, type MediaObject } from '../../media'
+import type { DcsnSession } from '../../session'
 import { assertDcsnAuditReady } from '../../sites'
 import { ToolError, cmsCall, runTool, type McpContext } from '../context'
 import { assertLang } from './read'
@@ -48,6 +49,24 @@ const mediaChanges = (m: MediaObject, file: { filename: string, contentType: str
   mediaId: [null, m._id], filename: [null, file.filename], contentType: [null, file.contentType], size: [null, file.size],
 })
 
+/** 用上傳區的一個檔案上傳到站台；成功後記下這個站台（記失敗不影響上傳結果）。 */
+async function uploadDrop(ctx: McpContext, siteKey: string, session: DcsnSession, code: string, alt?: string): Promise<{ drop: DropDoc, media: MediaObject }> {
+  let drop: DropDoc | undefined
+  const media = await audited(ctx, 'dcsn.media.upload', `${siteKey}/media`, async () => {
+    const got = await readOwnDrop(ctx.deps, ctx.user.sub, code)
+    drop = got.drop
+    const m = await uploadToDcsn(session, { filename: got.drop.filename, contentType: got.drop.contentType, data: got.data })
+    return {
+      result: alt ? { ...m, alt } : m,
+      changes: { ...mediaChanges(m, { filename: got.drop.filename, contentType: got.drop.contentType, size: got.data.length }), dropCode: [null, got.drop.code] },
+    }
+  }) as MediaObject
+  try { await ctx.deps.drops.markUploaded(drop!.id, siteKey) } catch { /* 只影響之後判斷新舊，不影響這次上傳 */ }
+  return { drop: drop!, media }
+}
+
+const uploadsUrl = (ctx: McpContext): string => `${ctx.origin}/dcsn/uploads`
+
 export function registerMediaTools(server: McpServer, ctx: McpContext): void {
   server.registerTool('upload_media_from_url', {
     title: '從網址上傳媒體',
@@ -74,14 +93,47 @@ export function registerMediaTools(server: McpServer, ctx: McpContext): void {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, ({ site, code, alt }) => runTool(async () => {
     const { site: s, session } = await ctx.sites.resolve(site)
-    return audited(ctx, 'dcsn.media.upload', `${s.key}/media`, async () => {
-      const { drop, data } = await readOwnDrop(ctx.deps, ctx.user.sub, code)
-      const media = await uploadToDcsn(session, { filename: drop.filename, contentType: drop.contentType, data })
-      return {
-        result: alt ? { ...media, alt } : media,
-        changes: { ...mediaChanges(media, { filename: drop.filename, contentType: drop.contentType, size: data.length }), dropCode: [null, drop.code] },
+    return (await uploadDrop(ctx, s.key, session, code, alt)).media
+  }))
+
+  // 2026-12-14 Les 決定：PM 不用複製代碼。AI 給上傳區連結，PM 丟完說「丟好了」，AI 呼叫 upload_recent_drops。
+  server.registerTool('list_my_drops', {
+    title: '列出我在上傳區的檔案',
+    description: `列出這位 PM 自己丟在 console「臘腸狗 › 上傳區」、還沒過期的檔案（代碼、檔名、大小、上傳時間、已經傳到哪些站台，recent 表示 ${RECENT_DROP_MINUTES} 分鐘內丟的），並附上上傳區的連結 uploadUrl。PM 要放新圖時，把 uploadUrl 給 PM，請他丟完回來說「丟好了」，再呼叫 upload_recent_drops；不用請 PM 複製代碼。上傳區只能在公司網路開。`,
+    inputSchema: {},
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, () => runTool(async () => {
+    const now = new Date()
+    const drops = await ctx.deps.drops.listByOwner(ctx.user.sub, now)
+    return { uploadUrl: uploadsUrl(ctx), drops: drops.map(d => ({ ...viewOf(d), recent: isRecentDrop(d, now) })) }
+  }))
+
+  server.registerTool('upload_recent_drops', {
+    title: '上傳剛丟到上傳區的檔案',
+    description: `PM 說「丟好了」時用：把這位 PM 在 ${RECENT_DROP_MINUTES} 分鐘內丟到上傳區、還沒傳到這個站台的檔案全部上傳到站台媒體庫，回傳每個檔案的檔名與完整 media 物件（可以直接放進內容的 media 欄位 value 陣列），以及上傳失敗的檔案。更早丟的檔案不會自動上傳（olderNotUploaded 是數量），要用的話先用 list_my_drops 列給 PM 選，再用 upload_dropped_media 傳。上傳後請告訴 PM 傳了哪幾個檔。這會在媒體庫新增檔案。`,
+    inputSchema: { site: SITE },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, ({ site }) => runTool(async () => {
+    const { site: s, session } = await ctx.sites.resolve(site)
+    const now = new Date()
+    const pending = (await ctx.deps.drops.listByOwner(ctx.user.sub, now)).filter(d => !(d.uploadedTo ?? []).includes(s.key))
+    const recent = pending.filter(d => isRecentDrop(d, now)).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+    const uploaded: { code: string, filename: string, media: MediaObject }[] = []
+    const failed: { code: string, filename: string, error: string }[] = []
+    for (const d of recent) {
+      try {
+        const { media } = await uploadDrop(ctx, s.key, session, d.code)
+        uploaded.push({ code: d.code, filename: d.filename, media })
+      } catch (e) {
+        if (e instanceof DcsnHttpError && e.code === 'NETWORK') throw e
+        failed.push({ code: d.code, filename: d.filename, error: e instanceof ToolError ? e.message : '上傳失敗，請稍後再試。' })
       }
-    })
+    }
+    const olderNotUploaded = pending.length - recent.length
+    return {
+      uploaded, failed, olderNotUploaded,
+      ...(recent.length ? {} : { note: `最近 ${RECENT_DROP_MINUTES} 分鐘沒有新丟、還沒傳到這個站的檔案。請 PM 到上傳區丟檔：${uploadsUrl(ctx)}` }),
+    }
   }))
 
   server.registerTool('create_category_node', {

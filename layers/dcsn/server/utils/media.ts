@@ -234,9 +234,11 @@ export interface DropDoc {
   path: string
   expiresAt: Date
   createdAt: Date
+  /** 已經用這個檔案上傳過的站台代號。 */
+  uploadedTo: string[]
 }
 
-export type DropInsert = Omit<DropDoc, 'id' | 'createdAt'>
+export type DropInsert = Omit<DropDoc, 'id' | 'createdAt' | 'uploadedTo'>
 
 export interface DropRepo {
   /** 代碼撞號回 null。 */
@@ -246,6 +248,8 @@ export interface DropRepo {
   listByOwner(sub: string, now: Date): Promise<DropDoc[]>
   listExpired(now: Date): Promise<DropDoc[]>
   remove(id: string): Promise<void>
+  /** 記下這個檔案已經上傳到某個站台（重複記不會重複）。 */
+  markUploaded(id: string, siteKey: string): Promise<void>
 }
 
 export interface DropFiles {
@@ -284,9 +288,17 @@ export function fsDropFiles(root: string = join(process.cwd(), 'uploads', 'dcsn-
 
 const badRequest = (message: string) => createError({ statusCode: 400, statusMessage: 'bad_request', message })
 
-export interface DropView { code: string, filename: string, contentType: string, size: number, expiresAt: string }
+export interface DropView { code: string, filename: string, contentType: string, size: number, createdAt: string, expiresAt: string, uploadedTo: string[] }
 
-const viewOf = (d: DropDoc): DropView => ({ code: d.code, filename: d.filename, contentType: d.contentType, size: d.size, expiresAt: d.expiresAt.toISOString() })
+export const viewOf = (d: DropDoc): DropView => ({
+  code: d.code, filename: d.filename, contentType: d.contentType, size: d.size,
+  createdAt: d.createdAt.toISOString(), expiresAt: d.expiresAt.toISOString(), uploadedTo: [...(d.uploadedTo ?? [])],
+})
+
+/** 「丟好了」只上傳這段時間內丟的檔案（2026-12-14 Les 決定 30 分鐘），避免把幾天前沒用到的舊檔一起帶上去。 */
+export const RECENT_DROP_MINUTES = 30
+export const isRecentDrop = (d: Pick<DropDoc, 'createdAt'>, now: Date = new Date()): boolean =>
+  now.getTime() - d.createdAt.getTime() <= RECENT_DROP_MINUTES * 60_000
 
 export async function listMyDrops(d: Pick<DropDeps, 'drops'>, sub: string, now: Date = new Date()): Promise<DropView[]> {
   return (await d.drops.listByOwner(sub, now)).map(viewOf)

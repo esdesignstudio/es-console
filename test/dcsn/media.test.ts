@@ -457,7 +457,7 @@ describe('上傳區', () => {
     await createDrops(depsFor(), user, [{ filename: 'fresh.png', data: PNG }])
     const mine = await listMyDrops(depsFor(), 'u1', new Date())
     expect(mine.map(m => m.filename)).toEqual(['fresh.png'])
-    expect(Object.keys(mine[0]!).sort()).toEqual(['code', 'contentType', 'expiresAt', 'filename', 'size'])
+    expect(Object.keys(mine[0]!).sort()).toEqual(['code', 'contentType', 'createdAt', 'expiresAt', 'filename', 'size', 'uploadedTo'])
   })
 })
 
@@ -494,10 +494,10 @@ describe('MCP 工具：媒體與分類節點', () => {
   const json = (r: Awaited<ReturnType<typeof call>>) => JSON.parse(r.content[0]!.text)
   const auditCalls = () => audit.mock.calls.map(c => (c as unknown as [Record<string, unknown>])[0])
 
-  it('註冊三個工具，都不是唯讀；說明是中文', async () => {
+  it('註冊四個寫入工具，都不是唯讀；說明是中文', async () => {
     const { tools } = await client.listTools()
     const by = Object.fromEntries(tools.map(t => [t.name, t]))
-    for (const n of ['upload_media_from_url', 'upload_dropped_media', 'create_category_node']) {
+    for (const n of ['upload_media_from_url', 'upload_dropped_media', 'upload_recent_drops', 'create_category_node']) {
       expect(by[n]).toBeTruthy()
       expect(by[n]!.annotations?.readOnlyHint).toBe(false)
       expect(by[n]!.description).toMatch(/[一-鿿]/)
@@ -547,6 +547,65 @@ describe('MCP 工具：媒體與分類節點', () => {
     }
     expect([...msgs]).toEqual(['找不到這個代碼'])
     expect(fake.calls.filter(c => c.path === '/dcsn/media/upload')).toHaveLength(1)
+  })
+
+  // 2026-12-14 Les 決定：AI 給上傳區連結，PM 丟完說「丟好了」，AI 把 30 分鐘內、還沒傳到這個站的檔案全部上傳，不用複製代碼。
+  describe('不用複製代碼', () => {
+    const ago = (code: string, min: number) => { drops.rows.find(r => r.code === code)!.createdAt = new Date(Date.now() - min * 60_000) }
+    const drop = async (sub: string, filename: string) => (await createDrops(depsFor(sub), { sub, name: sub }, [{ filename, data: PNG }]))[0]!
+
+    it('list_my_drops：只列自己的、沒過期的；附上上傳區連結；標出 30 分鐘內與已傳到哪些站', async () => {
+      const a = await drop('u1', 'a.png')
+      const old = await drop('u1', 'old.png')
+      ago(old.code, 45)
+      await drop('u2', 'theirs.png')
+      const r = await call('list_my_drops', {})
+      expect(r.isError).toBeFalsy()
+      const out = json(r)
+      expect(out.uploadUrl).toMatch(/\/dcsn\/uploads$/)
+      expect(out.drops.map((d: { filename: string }) => d.filename).sort()).toEqual(['a.png', 'old.png'])
+      expect(out.drops.find((d: { code: string }) => d.code === a.code)).toMatchObject({ recent: true, uploadedTo: [] })
+      expect(out.drops.find((d: { code: string }) => d.code === old.code)).toMatchObject({ recent: false })
+    })
+
+    it('upload_recent_drops：30 分鐘內、還沒傳到這個站的自己的檔案全部上傳；舊的、別人的不動；再呼叫一次不重複', async () => {
+      const a = await drop('u1', 'a.png')
+      const b = await drop('u1', 'b.png')
+      const old = await drop('u1', 'old.png')
+      ago(old.code, 45)
+      await drop('u2', 'theirs.png')
+      const r = await call('upload_recent_drops', { site: 'site-a' })
+      expect(r.isError).toBeFalsy()
+      const out = json(r)
+      expect(out.uploaded.map((u: { code: string }) => u.code).sort()).toEqual([a.code, b.code].sort())
+      expect(out.uploaded[0].media).toMatchObject({ _id: expect.any(String) })
+      expect(out.olderNotUploaded).toBe(1)
+      expect(fake.calls.filter(c => c.path === '/dcsn/media/upload')).toHaveLength(2)
+      expect(auditCalls().filter(x => x.action === 'dcsn.media.upload' && x.result === 'ok')).toHaveLength(2)
+      expect(drops.rows.find(x => x.code === a.code)!.uploadedTo).toEqual(['site-a'])
+
+      const again = json(await call('upload_recent_drops', { site: 'site-a' }))
+      expect(again.uploaded).toEqual([])
+      expect(again.note).toContain('30 分鐘')
+      expect(fake.calls.filter(c => c.path === '/dcsn/media/upload')).toHaveLength(2)
+    })
+
+    it('upload_dropped_media 用過的代碼也會記上站台，upload_recent_drops 不會再傳一次', async () => {
+      const a = await drop('u1', 'a.png')
+      await call('upload_dropped_media', { site: 'site-a', code: a.code })
+      expect(drops.rows.find(x => x.code === a.code)!.uploadedTo).toEqual(['site-a'])
+      const out = json(await call('upload_recent_drops', { site: 'site-a' }))
+      expect(out.uploaded).toEqual([])
+    })
+
+    it('upload_recent_drops：正式站沒打開 → 錯誤、不上傳', async () => {
+      const closed = await repo.insert({ key: 'closed2', name: '關著', env: 'prod', backendUrl: fake.base, username: 'dev', passwordEnc: encryptSecret(PW, KEY), enabledUntil: null, createdBy: { sub: 'u', name: 'U' } })
+      await drop('u1', 'a.png')
+      const r = await call('upload_recent_drops', { site: 'closed2' })
+      expect(r.isError).toBe(true)
+      expect(fake.calls.filter(c => c.path === '/dcsn/media/upload')).toHaveLength(0)
+      repo.rows.splice(repo.rows.findIndex(x => x.id === closed.id), 1)
+    })
   })
 
   it('upload_dropped_media：紀錄在但檔案不見了 → 也是「找不到這個代碼」', async () => {
