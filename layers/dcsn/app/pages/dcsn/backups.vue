@@ -1,4 +1,4 @@
-<!-- 臘腸狗 › 備份與還原：內容快照（AI 寫入前自動存的）與 schema 備份 -->
+<!-- 臘腸狗 MCP › 備份與還原：內容快照（AI 寫入前自動存的）與 schema 備份 -->
 <template>
   <div class="sc-page">
     <div class="sc-page-head">

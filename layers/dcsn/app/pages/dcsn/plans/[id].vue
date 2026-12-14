@@ -1,4 +1,4 @@
-<!-- 臘腸狗 › schema 計畫核准頁（AI 提出計畫後給 PM 的連結） -->
+<!-- 臘腸狗 MCP › schema 計畫核准頁（AI 提出計畫後給 PM 的連結） -->
 <template>
   <div class="sc-page">
     <div class="sc-page-head">

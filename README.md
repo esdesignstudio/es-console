@@ -149,7 +149,7 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 讓 claude.ai 透過遠端 MCP（`https://console.e-s.tw/mcp`）協助 PM 讀取與上稿臘腸狗（dcsn CMS）站台。**部署、改 nginx、開總開關都要 Les 明確同意。**
 
 ### 運作方式
-- console「臘腸狗 › 使用說明」（`/dcsn/guide`）是給 PM 的圖解說明：第一次連線的四個步驟（附連接器網址與複製按鈕、claude.ai 與授權頁示意圖）、日常使用、哪些操作要在公司網路。2026-12-14 Les 決定第一次連線只靠這頁簡化，授權流程不變。
+- console「臘腸狗 MCP › 使用說明」（`/dcsn/guide`）是給 PM 的圖解說明：第一次連線的四個步驟（附連接器網址與複製按鈕、claude.ai 與授權頁示意圖）、日常使用、哪些操作要在公司網路。2026-12-14 Les 決定第一次連線只靠這頁簡化，授權流程不變。
 - console 在「臘腸狗」選單管理站台（網址與專用帳號）、連線（每個人看自己的；管理員多一個「所有人」分頁）、上傳區、內容快照、schema 計畫與備份。AI 讀取任何站台都不用打開；測試站常開，可以直接寫入；正式站要 PM 在 console「打開」才能寫入、發布（預設 7 天，可選 1、4、8 小時、1 天、7 天，到時自動關閉）。這是 2026-12-14 Les 為了減少 PM 來回 console 的次數決定的；代價是連線外洩時，對方能讀到所有站的草稿、能改測試站，正式站仍要打開才寫得進去。
 - AI 工具：讀取（`list_sites`、`site_overview`、`get_schema`、`read_content`、`list_media`、`list_categories`）、寫入（`write_single_draft`、`save_collection_item`、`publish`）、媒體（`upload_media_from_url`、`upload_dropped_media`、`create_category_node`）、schema（`propose_schema_change`、`propose_taxonomy`、`get_plan`、`execute_plan`）。
 - 寫入預設只存草稿；寫入前先存內容快照，可在 console 還原。發布要 PM 明確同意。
@@ -174,7 +174,7 @@ nginx 要加 `/api/figma-plugin/`（對外開放＋限流）與上傳 HTML 的 `
 
 ### PM 停用或離職時
 console 沒有使用者資料庫，PM 的 SSO 帳號停用後，他之前授權的 claude.ai 連線不會自動失效（最多撐到 grant 的 90 天到期）。處理方式：
-1. 停用 SSO 帳號當天，臘腸狗管理員到「臘腸狗 › 連線」切到「所有人」，找到他名下的連線，逐條按「撤銷」。撤銷會記在操作紀錄（`dcsn.oauth.admin_revoke`，不含 token）。
+1. 停用 SSO 帳號當天，臘腸狗管理員到「臘腸狗 MCP › 連線」切到「所有人」，找到他名下的連線，逐條按「撤銷」。撤銷會記在操作紀錄（`dcsn.oauth.admin_revoke`，不含 token）。
 2. 撤銷後他的 claude.ai 下一次呼叫 `/mcp` 會回 401，refresh 也會失敗。
 3. 一併撤銷他的 Figma 外掛 token（見「網頁轉 Figma」）。
 4. 到操作紀錄查他最近 90 天的 `dcsn.*` 操作，確認沒有異常寫入或發布。

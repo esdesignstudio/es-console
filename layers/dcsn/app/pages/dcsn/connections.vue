@@ -1,4 +1,4 @@
-<!-- 臘腸狗 › 連線：每個人看與中斷自己的連線；管理員（NUXT_DCSN_ADMIN_SUBS）多一個「所有人」分頁，可以撤銷任何人的連線。
+<!-- 臘腸狗 MCP › 連線：每個人看與中斷自己的連線；管理員（NUXT_DCSN_ADMIN_SUBS）多一個「所有人」分頁，可以撤銷任何人的連線。
      2026-12-14 Les 決定把原本的「我的連線」「所有連線」合成這一頁；舊網址 /dcsn/all-connections 轉到 ?view=all。 -->
 <template>
   <div class="sc-page">

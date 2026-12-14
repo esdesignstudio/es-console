@@ -88,7 +88,7 @@ export function registerMediaTools(server: McpServer, ctx: McpContext): void {
 
   server.registerTool('upload_dropped_media', {
     title: '上傳「上傳區」的檔案',
-    description: 'PM 把檔案丟到 console 的「臘腸狗 › 上傳區」會拿到 6 碼代碼（例如 ABC234）。用這個代碼把檔案上傳到站台的媒體庫。只能用自己上傳的代碼，代碼 7 天後失效；找不到、過期或不是本人的代碼都只會回「找不到這個代碼」。回傳完整的 media 物件，可以直接放進內容的 media 欄位 value 陣列。這會在媒體庫新增一個檔案。',
+    description: 'PM 把檔案丟到 console 的「臘腸狗 MCP › 上傳區」會拿到 6 碼代碼（例如 ABC234）。用這個代碼把檔案上傳到站台的媒體庫。只能用自己上傳的代碼，代碼 7 天後失效；找不到、過期或不是本人的代碼都只會回「找不到這個代碼」。回傳完整的 media 物件，可以直接放進內容的 media 欄位 value 陣列。這會在媒體庫新增一個檔案。',
     inputSchema: { site: SITE, code: z.string().min(1).max(20).describe('上傳區的 6 碼代碼，不分大小寫'), alt: ALT },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, ({ site, code, alt }) => runTool(async () => {
@@ -99,7 +99,7 @@ export function registerMediaTools(server: McpServer, ctx: McpContext): void {
   // 2026-12-14 Les 決定：PM 不用複製代碼。AI 給上傳區連結，PM 丟完說「丟好了」，AI 呼叫 upload_recent_drops。
   server.registerTool('list_my_drops', {
     title: '列出我在上傳區的檔案',
-    description: `列出這位 PM 自己丟在 console「臘腸狗 › 上傳區」、還沒過期的檔案（代碼、檔名、大小、上傳時間、已經傳到哪些站台，recent 表示 ${RECENT_DROP_MINUTES} 分鐘內丟的），並附上上傳區的連結 uploadUrl。PM 要放新圖時，把 uploadUrl 給 PM，請他丟完回來說「丟好了」，再呼叫 upload_recent_drops；不用請 PM 複製代碼。上傳區只能在公司網路開。`,
+    description: `列出這位 PM 自己丟在 console「臘腸狗 MCP › 上傳區」、還沒過期的檔案（代碼、檔名、大小、上傳時間、已經傳到哪些站台，recent 表示 ${RECENT_DROP_MINUTES} 分鐘內丟的），並附上上傳區的連結 uploadUrl。PM 要放新圖時，把 uploadUrl 給 PM，請他丟完回來說「丟好了」，再呼叫 upload_recent_drops；不用請 PM 複製代碼。上傳區只能在公司網路開。`,
     inputSchema: {},
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, () => runTool(async () => {

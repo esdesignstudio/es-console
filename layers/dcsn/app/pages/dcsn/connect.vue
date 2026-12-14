@@ -1,4 +1,4 @@
-<!-- 臘腸狗 › 授權同意頁（/oauth/authorize 登入後導到這裡） -->
+<!-- 臘腸狗 MCP › 授權同意頁（/oauth/authorize 登入後導到這裡） -->
 <template>
   <div class="sc-page">
     <div class="sc-page-head">

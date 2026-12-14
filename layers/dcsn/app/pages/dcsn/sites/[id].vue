@@ -1,4 +1,4 @@
-<!-- 臘腸狗 › 站台詳細 -->
+<!-- 臘腸狗 MCP › 站台詳細 -->
 <template>
   <div class="sc-page">
     <div class="sc-page-head">

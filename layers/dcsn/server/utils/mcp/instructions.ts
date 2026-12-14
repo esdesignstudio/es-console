@@ -5,7 +5,7 @@ export const SERVER_INSTRUCTIONS = `你正在協助 PM 管理「臘腸狗」後�
 後台有三種內容類型：single（單頁，例如首頁、關於我們）、collection（集合，例如最新消息、文章，一個集合裡有很多筆）、category（分類，掛在集合上）。
 
 【開始前】
-1. 先呼叫 list_sites 看有哪些站台。讀取任何站台都不用打開；writable 為 false 的正式站不能寫入、發布，要寫時請 PM 到 console 的「臘腸狗 › 站台」打開（console 只能在公司網路開），不要反覆重試。
+1. 先呼叫 list_sites 看有哪些站台。讀取任何站台都不用打開；writable 為 false 的正式站不能寫入、發布，要寫時請 PM 到 console 的「臘腸狗 MCP › 站台」打開（console 只能在公司網路開），不要反覆重試。
 2. 呼叫 site_overview 取得該站的語系清單與內容類型清單。語系只能用清單裡的值，大小寫、連字號與底線都要一致（例如 zh-TW、en_US 或 en-US 以清單為準）；不要憑記憶寫。PM 沒說要哪個語系時先問。
 3. 不確定的測試或假資料：先問 PM 是不是測試資料，是的話標題前面要加 [TEST DOC #01] 之類的記號，方便之後清掉。
 
