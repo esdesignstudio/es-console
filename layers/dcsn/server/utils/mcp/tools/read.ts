@@ -110,7 +110,7 @@ export function slugsOf(it: unknown): Set<string> {
 export function registerReadTools(server: McpServer, ctx: McpContext): void {
   server.registerTool('list_sites', {
     title: '列出站台',
-    description: '列出可以管理的臘腸狗站台：站台代號（key）、名稱、環境（test 或 prod）、目前是否打開、開到幾點。要操作任何站台前先呼叫這個。站台沒打開時其他工具都會失敗，要請 PM 到 console 打開。',
+    description: '列出可以管理的臘腸狗站台：站台代號（key）、名稱、環境（test 或 prod）、能不能寫入（writable）、目前是否打開、開到幾點。要操作任何站台前先呼叫這個。讀取任何站台都不用打開；writable 為 false 的正式站不能寫入、發布，要請 PM 到 console 打開（測試站常開）。',
     inputSchema: {},
     annotations: READ_ONLY,
   }, () => runTool(async () => ({
