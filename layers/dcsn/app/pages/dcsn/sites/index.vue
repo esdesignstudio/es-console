@@ -51,6 +51,7 @@
       <template #body>
         <form id="dcsnSiteCreate" class="grid gap-3 sm:grid-cols-2" autocomplete="off" @submit.prevent="submitCreate">
           <DcsnAccountNote />
+          <p class="sc-muted sm:col-span-2">第一次新增？<NuxtLink to="/dcsn/guide#add-site" class="underline underline-offset-2">看逐步說明</NuxtLink>（專用帳號怎麼建、各欄位填什麼、失敗訊息怎麼處理）。</p>
           <UFormField label="站台代號（key）" hint="小寫英數與 -，2–40 字，AI 用它指定站台" :error="form.key && !keyValid ? '格式不正確' : undefined">
             <UInput v-model="form.key" autocomplete="off" class="w-full" />
           </UFormField>
