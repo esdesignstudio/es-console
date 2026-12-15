@@ -86,6 +86,17 @@ StudioCore 需已部署支援 `allowedRoles` 的單一登入。在正式站 `SSO
 
 ### 第 2 步：部署容器
 
+**日常更新用 `deploy/deploy.sh`**（2026-12-15 起）：在本機 build 映像（Apple 晶片會用 buildx 跨平台 build `linux/amd64`），只把映像傳到主機，主機上 `docker compose up -d --no-build`。不要再在 ss-uat 上 `--build`：主機跟二十幾個客戶容器共用、swap 平常就快滿，build 會讓整台卡在換頁，console 與同機站台好幾分鐘回不了話（2026-12-15 部署時 nginx 回 504）。
+
+```bash
+deploy/deploy.sh            # 部署目前的 HEAD（工作目錄要乾淨），舊映像留成 es-console-app:prev
+deploy/deploy.sh rollback   # 新版有問題時換回上一版
+```
+
+腳本會一併把 commit 進去的 compose 與 `deploy/` 解到主機（`.env` 不覆蓋），只動 `es-console-app` 映像與 app 容器。
+
+下面是**第一次**部署的手動步驟（主機上還沒有 `.env` 與網路時）：
+
 ```bash
 # 本機：打包目前 commit
 git archive --format=tar.gz -o /tmp/es-console.tgz HEAD

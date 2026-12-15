@@ -1,8 +1,9 @@
-# 專案名稱固定 es-console：docker compose -p es-console up -d --build
+# 專案名稱固定 es-console。部署用 deploy/deploy.sh：本機 build 映像、傳到主機，主機只 up -d --no-build（不在共用主機上 build）。
 # 部署在 ss-uat（/srv/esapp/es-console）。共用主機：只對本專案操作，不要動其他專案的容器或網路。
 # 第一次部署前：docker network create es-ai-admin（es-ai 已建立就不用）。
 services:
   app:
+    image: es-console-app:latest   # deploy/deploy.sh 傳上來的映像；build 只留給第一次或緊急時在主機上 build
     build: .
     ports: ['127.0.0.1:9650:3000']   # 只綁 loopback，由同機 nginx 代理
     env_file: .env
