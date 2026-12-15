@@ -100,11 +100,11 @@ describe('getRequestView', () => {
   it('只回 clientName、name、expiresAt；不存在或過期 404', async () => {
     const { repo, reqId } = await setup()
     const id = await reqId()
-    const v = await getRequestView(repo, id, 'Les', NOW)
-    expect(v).toEqual({ clientName: 'Claude', name: 'Les', expiresAt: later(10 * 60_000).toISOString(), redirectHost: '127.0.0.1' })
+    const v = await getRequestView(repo, id, { sub: 'les', name: 'Les' }, NOW)
+    expect(v).toEqual({ clientName: 'Claude', name: 'Les', expiresAt: later(10 * 60_000).toISOString(), redirectHost: '127.0.0.1', replaceCount: 0 })
     expect(JSON.stringify(v)).not.toContain(CHALLENGE)
-    await expect(getRequestView(repo, id, 'Les', later(10 * 60_000 + 1))).rejects.toMatchObject({ statusCode: 404 })
-    await expect(getRequestView(repo, 'nope', 'Les', NOW)).rejects.toMatchObject({ statusCode: 404 })
+    await expect(getRequestView(repo, id, { sub: 'les', name: 'Les' }, later(10 * 60_000 + 1))).rejects.toMatchObject({ statusCode: 404 })
+    await expect(getRequestView(repo, 'nope', { sub: 'les', name: 'Les' }, NOW)).rejects.toMatchObject({ statusCode: 404 })
   })
 })
 
@@ -254,5 +254,64 @@ describe('所有連線（admin 用的服務層）', () => {
     expect(await verifyBearer(s.repo, `Bearer ${t.access_token}`, NOW)).not.toBeNull()
     await revokeAnyConnection(s.repo, ADMIN, grantId, NOW, s.audit)
     await expect(revokeAnyConnection(s.repo, ADMIN, grantId, NOW, s.audit)).rejects.toMatchObject({ statusCode: 404 })
+  })
+})
+
+describe('重新連線時取代舊連線（2026-12-15）', () => {
+  async function connect(s: Awaited<ReturnType<typeof setup>> & { redirect?: string }, user = ME, at = NOW, onReplaced?: Parameters<typeof exchangeToken>[4]) {
+    const id = await s.reqId()
+    const { redirectTo } = await consent(s.repo, user, { req: id, approve: true }, at, s.audit)
+    const code = new URL(redirectTo).searchParams.get('code')!
+    return await exchangeToken(s.repo, { grant_type: 'authorization_code', code, client_id: s.reg.client_id, redirect_uri: s.redirect ?? REDIRECT, code_verifier: VERIFIER }, at, ORIGIN, onReplaced) as TokenResponse
+  }
+  // claude.ai 每次重新連線都註冊新的 client（同名、同回呼網址）
+  async function reRegister(s: Awaited<ReturnType<typeof setup>>, uris = [REDIRECT]) {
+    const reg = await registerClient(s.repo.clients, { client_name: 'Claude', redirect_uris: uris })
+    if ('error' in reg) throw new Error('register failed')
+    return { ...s, reg, redirect: uris[0]!, reqId: async () => new URL((await startAuthorize(s.repo, { ...s.query(), client_id: reg.client_id, redirect_uri: uris[0] }, NOW, ORIGIN)).redirect, ORIGIN).searchParams.get('req')! }
+  }
+
+  it('同一人、同一個回呼網址再連一次 → 舊連線撤銷、新的可用；每撤一條通知一次（寫紀錄用）', async () => {
+    const s = await setup()
+    const old = await connect(s)
+    const s2 = await reRegister(s)
+    expect((await getRequestView(s2.repo, await s2.reqId(), ME, NOW)).replaceCount).toBe(1)
+    const replaced: unknown[] = []
+    const fresh = await connect(s2, ME, later(1000), async (r) => { replaced.push(r) })
+    expect(await verifyBearer(s.repo, `Bearer ${old.access_token}`, later(2000))).toBeNull()
+    expect(await exchangeToken(s.repo, { grant_type: 'refresh_token', refresh_token: old.refresh_token, client_id: s.reg.client_id }, later(2000), ORIGIN)).toMatchObject({ error: 'invalid_grant' })
+    expect(await verifyBearer(s.repo, `Bearer ${fresh.access_token}`, later(2000))).toMatchObject({ sub: 'u1' })
+    expect(replaced).toEqual([expect.objectContaining({ sub: 'u1', name: 'Les', clientName: 'Claude' })])
+    expect(await listConnections(s.repo, 'u1', later(2000))).toHaveLength(1)
+  })
+
+  it('別人的連線、回呼網址不同的連線都不動', async () => {
+    const s = await setup()
+    const amy = await connect(s, { sub: 'u2', name: 'Amy' })
+    const local = await reRegister(s, ['http://127.0.0.1:40000/other'])
+    const mineLocal = await connect(local)
+    const s3 = await reRegister(s)
+    await connect(s3)
+    expect(await verifyBearer(s.repo, `Bearer ${amy.access_token}`, NOW)).toMatchObject({ sub: 'u2' })
+    expect(await verifyBearer(s.repo, `Bearer ${mineLocal.access_token}`, NOW)).toMatchObject({ sub: 'u1' })
+    expect(await listConnections(s.repo, 'u1', NOW)).toHaveLength(2)
+  })
+
+  it('通知丟錯（操作紀錄寫不進去）→ 舊連線留著，新連線照樣建立', async () => {
+    const s = await setup()
+    const old = await connect(s)
+    const fresh = await connect(await reRegister(s), ME, NOW, async () => { throw new Error('audit down') })
+    expect(fresh.access_token).toMatch(/^dat_/)
+    expect(await verifyBearer(s.repo, `Bearer ${old.access_token}`, NOW)).not.toBeNull()
+  })
+
+  it('授權碼換 token 失敗（PKCE 不對）→ 舊連線不受影響', async () => {
+    const s = await setup()
+    const old = await connect(s)
+    const s2 = await reRegister(s)
+    const { redirectTo } = await consent(s2.repo, ME, { req: await s2.reqId(), approve: true }, NOW, s2.audit)
+    const code = new URL(redirectTo).searchParams.get('code')!
+    expect(await exchangeToken(s.repo, { grant_type: 'authorization_code', code, client_id: s2.reg.client_id, redirect_uri: REDIRECT, code_verifier: 'w'.repeat(50) }, NOW, ORIGIN)).toMatchObject({ error: 'invalid_grant' })
+    expect(await verifyBearer(s.repo, `Bearer ${old.access_token}`, NOW)).not.toBeNull()
   })
 })

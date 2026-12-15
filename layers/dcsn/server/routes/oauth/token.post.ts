@@ -1,5 +1,5 @@
 import { oauthGate } from '../../utils/oauth/gate'
-import { mongoOauthRepo } from '../../utils/deps'
+import { mongoOauthRepo, oauthAuditOf } from '../../utils/deps'
 import { publicOriginOf } from '../../utils/oauth/metadata'
 import { exchangeToken, oauthErrorStatus, type TokenForm } from '../../utils/oauth/token'
 
@@ -23,7 +23,12 @@ export default defineEventHandler(async (event) => {
   if (off) return off
   setResponseHeader(event, 'Cache-Control', 'no-store')
   setResponseHeader(event, 'Pragma', 'no-cache')
-  const out = await exchangeToken(mongoOauthRepo(), await readForm(event), new Date(), publicOriginOf(event))
+  const a = oauthAuditOf(event)
+  // 重新連線時取代同一人、同一個回呼網址的舊連線：每撤一條記一筆（紀錄寫不進去就不撤）
+  const out = await exchangeToken(mongoOauthRepo(), await readForm(event), new Date(), publicOriginOf(event), async (r) => {
+    await a.ensureAuditStore()
+    await a.audit({ actor: { sub: r.sub, name: r.name }, module: 'dcsn', action: 'dcsn.oauth.revoke', target: `${r.clientName}（重新連線時取代）`.slice(0, 80), result: 'ok', ip: a.ip })
+  })
   if ('error' in out) {
     setResponseStatus(event, oauthErrorStatus(out))
     return out

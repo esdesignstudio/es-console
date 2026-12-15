@@ -5,7 +5,7 @@ import { createAuthCode, newGrantId } from '../../layers/dcsn/server/utils/oauth
 import { memOauthRepo } from './memRepo'
 
 const repo = memOauthRepo()
-vi.mock('../../layers/dcsn/server/utils/deps', () => ({ mongoOauthRepo: () => repo }))
+vi.mock('../../layers/dcsn/server/utils/deps', () => ({ mongoOauthRepo: () => repo, oauthAuditOf: () => ({ audit: async () => {}, ensureAuditStore: async () => {}, ip: '1.2.3.4' }) }))
 
 const ORIGIN = 'https://console.example.com'
 const VERIFIER = 'v'.repeat(50)

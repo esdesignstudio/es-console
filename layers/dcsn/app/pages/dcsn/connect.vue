@@ -17,6 +17,10 @@
             允許 <strong>{{ view.clientName }}</strong> 代表你（<strong>{{ view.name }}</strong>）操作臘腸狗？
           </p>
           <p class="sc-soft">授權完成後會回到 <span class="sc-code">{{ view.redirectHost }}</span></p>
+          <p v-if="view.replaceCount > 0" class="connect-replace">
+            <UIcon name="i-lucide-info" class="size-4 shrink-0" />
+            允許後，你之前從 {{ view.clientName }} 建立的 {{ view.replaceCount }} 條連線會自動中斷（換成這一條）。
+          </p>
           <div class="flex gap-2">
             <UButton label="允許" :loading="busy === 'allow'" :disabled="!!busy" @click="answer(true)" />
             <UButton label="拒絕" variant="outline" color="neutral" :loading="busy === 'deny'" :disabled="!!busy" @click="answer(false)" />
@@ -62,4 +66,5 @@ async function answer(approve: boolean) {
 .connect-card { max-width: 36rem; }
 .connect-lead { font-size: 1.05rem; }
 .connect-note { border-top: 1px solid var(--sc-border, rgba(0, 0, 0, 0.08)); font-size: 0.875rem; }
+.connect-replace { display: flex; gap: var(--sc-space-2); align-items: flex-start; padding: var(--sc-space-3) var(--sc-space-4); border-radius: var(--sc-radius); background: var(--sc-surface-2); color: var(--sc-text-2); font-size: var(--sc-fs-sm); }
 </style>

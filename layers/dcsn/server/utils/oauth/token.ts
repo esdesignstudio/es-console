@@ -138,6 +138,28 @@ export function pkceMatches(verifier: string, challenge: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
+/**
+ * 同一個人、同一個回呼網址、還有效的其他連線（2026-12-15 Les 決定：重新連線時自動取代舊的）。
+ * claude.ai 每次重新連線都會註冊新的 clientId，只能用「同一人＋同一個回呼網址」認出是同一個連接器；
+ * 回呼網址不同的（例如本機的 MCP 用戶端）不算，不會被誤撤。
+ */
+export async function siblingGrants(repo: Pick<OauthRepo, 'clients' | 'tokens'>, sub: string, redirectUri: string, exceptGrantId: string | null, now: Date): Promise<{ grantId: string, clientName: string }[]> {
+  const live = new Map<string, string>()
+  for (const t of await repo.tokens.listBySub(sub)) {
+    if (t.grantId === exceptGrantId || t.revokedAt || t.expiresAt <= now) continue
+    live.set(t.grantId, t.clientId)
+  }
+  const out: { grantId: string, clientName: string }[] = []
+  for (const [grantId, clientId] of live) {
+    const client = await repo.clients.findByClientId(clientId)
+    if (client?.redirectUris.includes(redirectUri)) out.push({ grantId, clientName: client.clientName })
+  }
+  return out
+}
+
+/** 新連線取代舊連線時的通知（路由用它寫操作紀錄）；丟錯就不撤銷那一條。 */
+export type OnReplaced = (r: { grantId: string, sub: string, name: string, clientName: string }) => Promise<void>
+
 type GrantBase = { grantId: string, clientId: string, sub: string, name: string, grantExpiresAt: Date }
 
 async function issue(repo: OauthRepo, base: GrantBase, now: Date): Promise<TokenResponse> {
@@ -153,7 +175,7 @@ async function issue(repo: OauthRepo, base: GrantBase, now: Date): Promise<Token
 /** 舊 token 沒記 grant 到期日時，保守地從這個 token 的建立時間起算。 */
 const grantExpiryOf = (t: TokenDoc): Date => t.grantExpiresAt ?? new Date(t.createdAt.getTime() + GRANT_MAX_AGE_MS)
 
-async function fromCode(repo: OauthRepo, form: TokenForm, now: Date, origin: string): Promise<TokenResponse | OAuthError> {
+async function fromCode(repo: OauthRepo, form: TokenForm, now: Date, origin: string, onReplaced?: OnReplaced): Promise<TokenResponse | OAuthError> {
   const { code, client_id: clientId, redirect_uri: redirectUri, code_verifier: verifier, resource } = form
   if (!code || !clientId || !redirectUri || !verifier) return err('invalid_request', '缺少必要參數')
   if (!(await repo.clients.findByClientId(clientId))) return { error: 'invalid_client', error_description: '未知的用戶端' }
@@ -166,7 +188,17 @@ async function fromCode(repo: OauthRepo, form: TokenForm, now: Date, origin: str
   if (resource !== undefined && resource !== '' && (resource !== `${origin}/mcp` || (doc.resource && doc.resource !== resource))) {
     return err('invalid_target', 'resource 不正確')
   }
-  return issue(repo, { grantId: doc.grantId, clientId: doc.clientId, sub: doc.sub, name: doc.name, grantExpiresAt: new Date(now.getTime() + GRANT_MAX_AGE_MS) }, now)
+  const out = await issue(repo, { grantId: doc.grantId, clientId: doc.clientId, sub: doc.sub, name: doc.name, grantExpiresAt: new Date(now.getTime() + GRANT_MAX_AGE_MS) }, now)
+  // 新連線確定建立後才撤銷舊的：新的授權半路失敗時，舊連線還在
+  for (const old of await siblingGrants(repo, doc.sub, doc.redirectUri, doc.grantId, now)) {
+    try {
+      if (onReplaced) await onReplaced({ grantId: old.grantId, sub: doc.sub, name: doc.name, clientName: old.clientName })
+    } catch {
+      continue // 操作紀錄寫不進去就不撤銷（留著舊連線無害），也不影響這次發 token
+    }
+    await repo.tokens.revokeGrant(old.grantId, now)
+  }
+  return out
 }
 
 async function fromRefresh(repo: OauthRepo, form: TokenForm, now: Date): Promise<TokenResponse | OAuthError> {
@@ -197,8 +229,8 @@ async function fromRefresh(repo: OauthRepo, form: TokenForm, now: Date): Promise
 }
 
 /** 處理 `/oauth/token`。`origin` 用來檢查 `resource`（要等於 `origin/mcp`）。 */
-export async function exchangeToken(repo: OauthRepo, form: TokenForm, now: Date, origin: string): Promise<TokenResponse | OAuthError> {
-  if (form.grant_type === 'authorization_code') return fromCode(repo, form, now, origin)
+export async function exchangeToken(repo: OauthRepo, form: TokenForm, now: Date, origin: string, onReplaced?: OnReplaced): Promise<TokenResponse | OAuthError> {
+  if (form.grant_type === 'authorization_code') return fromCode(repo, form, now, origin, onReplaced)
   if (form.grant_type === 'refresh_token') return fromRefresh(repo, form, now)
   return err('unsupported_grant_type', '只支援 authorization_code 與 refresh_token')
 }

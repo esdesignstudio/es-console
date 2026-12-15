@@ -4,7 +4,7 @@ import { createError } from 'h3'
 import type { AuditInput } from '../../../../../server/utils/audit'
 import type { AdminConnectionView, ConnectionView, ConsentRequestView } from '../../../shared/types'
 import { isAllowedRedirectUri } from './clients'
-import { createAuthCode, newGrantId, type OauthRepo, type TokenDoc } from './token'
+import { createAuthCode, newGrantId, siblingGrants, type OauthRepo, type TokenDoc } from './token'
 
 export const REQUEST_TTL_MS = 10 * 60_000
 
@@ -64,11 +64,12 @@ export async function startAuthorize(repo: Pick<OauthRepo, 'clients' | 'requests
 }
 
 /** 同意頁要顯示的資料；不含 code_challenge 等細節。 */
-export async function getRequestView(repo: Pick<OauthRepo, 'clients' | 'requests'>, id: string, userName: string, now: Date): Promise<ConsentRequestView> {
+export async function getRequestView(repo: Pick<OauthRepo, 'clients' | 'requests' | 'tokens'>, id: string, user: AuthzUser, now: Date): Promise<ConsentRequestView> {
   const req = await repo.requests.find(id, now)
   if (!req) throw notFound()
   const client = await repo.clients.findByClientId(req.clientId)
-  return { clientName: client?.clientName ?? '未知的用戶端', name: userName, expiresAt: req.expiresAt.toISOString(), redirectHost: new URL(req.redirectUri).hostname }
+  const replaceCount = (await siblingGrants(repo, user.sub, req.redirectUri, null, now)).length
+  return { clientName: client?.clientName ?? '未知的用戶端', name: user.name, expiresAt: req.expiresAt.toISOString(), redirectHost: new URL(req.redirectUri).hostname, replaceCount }
 }
 
 async function assertAuditReady(a: Pick<AuthzAudit, 'ensureAuditStore'>): Promise<void> {

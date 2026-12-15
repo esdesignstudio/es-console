@@ -5,5 +5,5 @@ import { mongoOauthRepo } from '../../../../utils/deps'
 export default defineEventHandler(async (event) => {
   const user = await requireConsoleUser(event)
   setResponseHeader(event, 'Cache-Control', 'no-store')
-  return getRequestView(mongoOauthRepo(), String(getRouterParam(event, 'id')), user.name, new Date())
+  return getRequestView(mongoOauthRepo(), String(getRouterParam(event, 'id')), { sub: user.sub, name: user.name }, new Date())
 })
