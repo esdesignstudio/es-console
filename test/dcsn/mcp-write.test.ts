@@ -225,6 +225,60 @@ describe('MCP 寫入工具', () => {
     expect(posts('/create')).toHaveLength(0)
   })
 
+  describe('簡寫 { 區塊key: { 欄位key: 值 } }（2026-12-15 SIT：AI 常這樣送）', () => {
+    const schemaArticle = [
+      { key: 'body', fields: [{ key: 'description', type: 'wysiwyg' }] },
+      { key: 'default', fields: [{ key: 'title', value: '' }, { key: 'slug', value: '' }] },
+    ]
+    const schemaAside = [{ key: 'seo', fields: [{ key: 'og_title', value: '' }, { key: 'og_image', value: [] }] }]
+    beforeEach(() => { fake.state.schemas = { 'collection/news': { article: schemaArticle, aside: schemaAside } } })
+
+    it('新增：照 schema 展開成區塊陣列，沒提到的欄位用 schema 的預設；aside 給 {} 也展開', async () => {
+      const out = json(await call('save_collection_item', { site: 'site-a', id: 'news', lang: 'zh-TW', content: {
+        article: { default: { title: '簡寫標題', slug: 'simple' }, body: { description: '<p>內文</p>' } }, aside: {},
+      } }))
+      expect(out).toMatchObject({ written: true, slug: 'simple' })
+      const body = posts('/dcsn/collection/news/' + out.itemId)[0]!.body as { article: unknown[], aside: unknown[] }
+      expect(body.article).toEqual([
+        { key: 'body', fields: [{ key: 'description', type: 'wysiwyg', value: '<p>內文</p>' }] },
+        { key: 'default', fields: [{ key: 'title', value: '簡寫標題' }, { key: 'slug', value: 'simple' }] },
+      ])
+      expect(body.aside).toEqual(schemaAside)
+    })
+
+    it('改既有：只改提到的欄位，其他保留現在的內容；分類簡寫取代原本的分類', async () => {
+      const cur = [{ key: 'default', fields: [{ key: 'title', value: '舊標題' }, { key: 'slug', value: 'keep-me' }] }]
+      fake.state.collections = { news: [{ id: 'n1', version: 3, language: 'zh-TW', translation_id: 't1', article: cur, aside: [
+        { key: 'seo', fields: [{ key: 'og_title', value: '舊 SEO' }] }, { category_news_cat: { selected: ['old'] } },
+      ], draft: null }] }
+      json(await call('save_collection_item', { site: 'site-a', id: 'news', lang: 'zh-TW', itemId: 'n1', content: {
+        article: { default: { title: '新標題' } }, aside: { category_news_cat: { selected: ['c2'] } },
+      } }))
+      const body = posts('/dcsn/collection/news/n1')[0]!.body as { article: unknown[], aside: unknown[] }
+      expect(body.article).toEqual([{ key: 'default', fields: [{ key: 'title', value: '新標題' }, { key: 'slug', value: 'keep-me' }] }])
+      expect(body.aside).toEqual([
+        { key: 'seo', fields: [{ key: 'og_title', value: '舊 SEO' }] },
+        expect.objectContaining({ key: 'category_news_cat', fields: [expect.objectContaining({ value: ['c2'] })] }),
+      ])
+    })
+
+    it('沒有的區塊或欄位 → 報錯並列出可用的，不呼叫 create', async () => {
+      const r1 = await call('save_collection_item', { site: 'site-a', id: 'news', lang: 'zh-TW', content: { article: { default: { slug: 'x' }, hero: { t: 1 } }, aside: {} } })
+      expect(r1.isError).toBe(true)
+      expect(r1.content[0]!.text).toContain('沒有「hero」區塊')
+      expect(r1.content[0]!.text).toContain('body、default')
+      const r2 = await call('save_collection_item', { site: 'site-a', id: 'news', lang: 'zh-TW', content: { article: { default: { slug: 'x', subtitle: 'y' } }, aside: {} } })
+      expect(r2.content[0]!.text).toContain('沒有欄位：subtitle')
+      expect(posts('/create')).toHaveLength(0)
+    })
+
+    it('簡寫沒給 slug → 錯誤訊息示範怎麼寫', async () => {
+      const r = await call('save_collection_item', { site: 'site-a', id: 'news', lang: 'zh-TW', content: { article: { default: { title: '沒 slug' } }, aside: {} } })
+      expect(r.isError).toBe(true)
+      expect(r.content[0]!.text).toContain('article: { default: { title')
+    })
+  })
+
   it('同站並行新增會依序執行（create 的時間區間不重疊），slug 不重複', async () => {
     fake.state.createDelayMs = 25
     const rs = await Promise.all([1, 2, 3].map(() =>
@@ -358,6 +412,8 @@ describe('MCP 寫入工具', () => {
     const closed = await call('write_single_draft', { site: 'site-closed', id: 'home', lang: 'zh-TW', content: { article: [], aside: [] } })
     expect(closed.isError).toBe(true)
     expect(closed.content[0]!.text).toContain('沒有打開')
+    // 被擋下的寫入也留一筆操作紀錄（不含內容）
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'dcsn.site.write_blocked', target: 'site-closed', result: 'error', errorCode: 'site_closed', actor: { sub: 'u1', name: 'PM 小明' } }))
     const badLang = await writeHome('x', {}).then(() => call('write_single_draft', { site: 'site-a', id: 'home', lang: 'zh-tw', content: { article: [], aside: [] } }))
     expect(badLang.isError).toBe(true)
     fake.calls.length = 0

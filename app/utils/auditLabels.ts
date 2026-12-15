@@ -13,6 +13,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'dcsn.site.update': '修改臘腸狗站台',
   'dcsn.site.open': '打開臘腸狗站台',
   'dcsn.site.close': '關閉臘腸狗站台',
+  'dcsn.site.write_blocked': '擋下寫入（正式站沒打開）',
   'dcsn.content.write': '臘腸狗寫入內容',
   'dcsn.content.create': '臘腸狗新增內容',
   'dcsn.content.publish': '臘腸狗發佈內容',

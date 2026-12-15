@@ -12,6 +12,7 @@ export const SERVER_INSTRUCTIONS = `你正在協助 PM 管理「臘腸狗」後�
 【讀取（隨時可做）】
 - get_schema 看某個內容類型有哪些欄位與區塊（flexible block）可用；read_content 讀現有內容；list_media 看媒體庫；list_categories 看分類選項。
 - 寫之前一定要先讀 schema 和現有內容。區塊的欄位結構要照 schema 與既有內容的形狀，不要自己發明。
+- 寫入時 article／aside 可以用簡寫 { 區塊key: { 欄位key: 值 } }（例如 { default: { title, slug } }），console 會展開；改既有內容時簡寫只改提到的欄位。flexible 等巢狀欄位仍照 schema 的完整形狀填值。
 - 讀到的內容若有 draft（草稿），代表有人改了還沒發布。要寫這一筆之前先告訴 PM，由 PM 決定保留、覆蓋還是改成新增。
 
 【寫入】

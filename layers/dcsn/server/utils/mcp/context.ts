@@ -51,6 +51,10 @@ export function buildMcpContext(
         const doc = await deps.repo.findByKey(String(key))
         if (!doc) throw new ToolError(`找不到站台「${text(String(key))}」。請先呼叫 list_sites 確認站台代號。`)
         if (mode === 'write' && !canWrite(doc, now())) {
+          // 被擋下的寫入也留紀錄（2026-12-15 Les 決定），事後查得到誰試過寫沒打開的正式站；紀錄寫不進去不影響擋下
+          try {
+            await deps.audit({ actor: { sub: user.sub, name: user.name }, module: 'dcsn', ip: deps.ip, action: 'dcsn.site.write_blocked', target: doc.key, result: 'error', errorCode: 'site_closed' })
+          } catch { /* 紀錄失敗照樣擋 */ }
           throw new ToolError(`正式站「${doc.name}」目前沒有打開，只能讀取、不能寫入。請 PM 到 console 的「臘腸狗 MCP › 站台」打開（console 只能在公司網路開，一次最長 7 天）。`)
         }
         return { site: toSiteView(doc, now()), session: getDcsnSession(siteCredentials(doc), deps.key) }

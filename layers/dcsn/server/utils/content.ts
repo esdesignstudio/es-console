@@ -164,6 +164,57 @@ export function toFullCategoryBlocks(aside: unknown, collection: string): unknow
   return aside
 }
 
+// ---- 欄位簡寫（2026-12-15 SIT：AI 常送 { default: { title, slug } }，後台只收區塊陣列）----
+
+/**
+ * 簡寫：{ <區塊 key>: { <欄位 key>: 值 } }。分類簡寫 { category_<id>: { selected } } 也可以混在裡面。
+ * 完整格式（區塊陣列、{ blocks: [...] }、或值裡帶 fields 的區塊）都不算簡寫。
+ */
+export function isSimpleSection(v: unknown): v is Record<string, Record<string, unknown>> {
+  if (!isObj(v) || Array.isArray(v.blocks)) return false
+  const values = Object.values(v)
+  // {} 也算：什麼都不改，沿用 base
+  return values.every(x => isObj(x) && !Array.isArray(x.fields))
+}
+
+const blockKeyOf = (b: unknown): string | null => {
+  if (!isObj(b)) return null
+  if (typeof b.key === 'string') return b.key
+  // 後台 GET 回來的分類簡寫元素：{ category_<id>: { selected } }
+  const cat = Object.keys(b).find(k => k.startsWith(CATEGORY_PREFIX))
+  return cat ?? null
+}
+
+/**
+ * 把簡寫照 base（schema 或這一筆現在的內容）的區塊陣列展開：沒提到的區塊與欄位保留 base 的值。
+ * base 沒有的區塊或欄位直接丟錯，不悄悄丟掉 AI 想寫的內容。分類簡寫換掉 base 裡同 key 的分類區塊，之後再由 toFullCategoryBlocks 轉成完整區塊。
+ */
+export function expandSimpleSection(simple: Record<string, Record<string, unknown>>, base: unknown, where: 'article' | 'aside'): unknown[] {
+  const baseBlocks = (Array.isArray(base) ? base : isObj(base) && Array.isArray(base.blocks) ? base.blocks : []).map(b => structuredClone(b))
+  const known = baseBlocks.map(blockKeyOf).filter((k): k is string => !!k && !k.startsWith(CATEGORY_PREFIX))
+  const out: unknown[] = []
+  const used = new Set<string>()
+  for (const b of baseBlocks) {
+    const key = blockKeyOf(b)
+    if (key && key.startsWith(CATEGORY_PREFIX) && key in simple) continue // 分類由簡寫取代
+    if (key && isObj(b) && Array.isArray(b.fields) && key in simple) {
+      used.add(key)
+      const want = simple[key]!
+      const fieldKeys = b.fields.filter(isObj).map(f => String(f.key))
+      const unknownFields = Object.keys(want).filter(k => !fieldKeys.includes(k))
+      if (unknownFields.length) throw new ToolError(`${where} 的「${key}」區塊沒有欄位：${unknownFields.join('、')}。這個區塊的欄位有：${fieldKeys.join('、') || '（無）'}。`)
+      for (const f of b.fields) if (isObj(f) && String(f.key) in want) f.value = want[String(f.key)]
+    }
+    out.push(b)
+  }
+  for (const [k, v] of Object.entries(simple)) {
+    if (used.has(k)) continue
+    if (k.startsWith(CATEGORY_PREFIX) && isShorthand(v)) { out.push({ [k]: v }); continue }
+    throw new ToolError(`${where} 沒有「${k}」區塊。可以用的區塊有：${known.join('、') || '（無）'}；分類寫成 category_<分類id>: { selected: [...] }。`)
+  }
+  return out
+}
+
 // ---- 寫入 body ----
 
 export type RelationMode = 'translation_id' | 'language_relation'

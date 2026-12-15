@@ -6,7 +6,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { AuditInput } from '../../../../../../server/utils/audit'
 import {
-  checkDraft, dcsnDraftContentOf, dcsnGetFull, dcsnItemPath, dcsnKeyOf, dcsnPostWithRetry, dcsnReviewPath, dcsnSameContent, dcsnVersionOf,
+  checkDraft, dcsnDraftContentOf, expandSimpleSection, isSimpleSection, dcsnGetFull, dcsnItemPath, dcsnKeyOf, dcsnPostWithRetry, dcsnReviewPath, dcsnSameContent, dcsnVersionOf,
   recordDraftMark, setSnapshotAfterVersion, snapshotBefore, toFullCategoryBlocks, uniqueSlug, withSiteLock,
   type ContentBody, type ContentTarget, type SnapshotAction,
 } from '../../content'
@@ -23,10 +23,10 @@ const ID = z.string().min(1).describe('內容類型 id，由 site_overview 取�
 const LANG = z.string().min(1).describe('語系，必須是 site_overview 列出的值')
 const BLOCKS = z.union([z.array(z.record(z.string(), z.unknown())), z.record(z.string(), z.unknown())])
 const CONTENT = z.object({
-  article: BLOCKS.describe('article 區塊（照 get_schema 與既有內容的形狀）'),
-  aside: BLOCKS.describe('aside 區塊（SEO、分類等；分類簡寫會自動轉成後台要的完整區塊）'),
+  article: BLOCKS.describe('article 區塊。可以用簡寫 { <區塊key>: { <欄位key>: 值 } }（例如 { default: { title: "…", slug: "…" } }），console 會照 schema（新增）或這一筆現在的內容（修改）展開，沒提到的欄位保留原值；也可以照 get_schema 的完整區塊陣列送'),
+  aside: BLOCKS.describe('aside 區塊（SEO、分類等）。簡寫同 article，例如 { seo: { og_title: "…" }, category_<分類id>: { selected: [...] } }；給 {} 代表不改'),
   blocks: BLOCKS.optional().describe('blocks（有才給）'),
-}).describe('要寫入的內容，整份取代草稿，不是只送改的欄位')
+}).describe('要寫入的內容。完整區塊陣列：整份取代草稿；簡寫：只改提到的欄位，其他保留')
 const OVERWRITE = z.boolean().optional().describe('目標已經有別人的草稿時，要先問 PM；PM 同意覆蓋後才帶 true 再呼叫一次（覆蓋前 console 會先存快照）')
 
 const WRITE_NOTE = '只存草稿，不會發布。'
@@ -161,6 +161,30 @@ async function writeExisting(ctx: McpContext, t: ContentTarget, content: Content
   return sendDraft(ctx, t, first, content, snapshotId, { overwrite })
 }
 
+// ---- 簡寫展開 ----
+
+/**
+ * article／aside 用簡寫（{ 區塊key: { 欄位key: 值 } }）時，照 base 展開成後台要的區塊陣列；完整格式原樣不動。
+ * base：新增時是 schema，改既有內容時是這一筆現在的內容（有草稿用草稿），所以沒提到的欄位會保留。
+ */
+async function expandContent(content: ContentBody, base: () => Promise<{ article: unknown, aside: unknown }>): Promise<ContentBody> {
+  const a = isSimpleSection(content.article)
+  const s = isSimpleSection(content.aside)
+  if (!a && !s) return content
+  const b = await base()
+  return {
+    ...content,
+    article: a ? expandSimpleSection(content.article as Record<string, Record<string, unknown>>, b.article, 'article') : content.article,
+    aside: s ? expandSimpleSection(content.aside as Record<string, Record<string, unknown>>, b.aside, 'aside') : content.aside,
+  }
+}
+
+const currentBase = (t: ContentTarget) => async () => dcsnDraftContentOf(await dcsnGetFull(t), t.id)
+const schemaBase = (t: ContentTarget) => async () => {
+  const j = (await cmsCall(t.session, 'GET', `/dcsn/schema/collection/${enc(t.id)}`)).json
+  return { article: isObj(j) ? j.article : [], aside: isObj(j) ? j.aside : [] }
+}
+
 // ---- collection 新增 ----
 
 /** article 有兩種形狀：{blocks:[…]} 或 [block…]；slug 在 key 為 default 的 block 的 slug 欄位。 */
@@ -192,7 +216,7 @@ async function createItem(ctx: McpContext, t: ContentTarget, content: ContentBod
     const article = structuredClone(content.article)
     const field = slugFieldOf(article)
     const wanted = typeof field?.value === 'string' ? field.value.trim() : ''
-    if (!field || !wanted) throw new ToolError('新增時 article 的 default 區塊要有 slug 欄位而且不能是空的（後台用它判斷網址是否重複）。')
+    if (!field || !wanted) throw new ToolError('新增時一定要給 slug（網址代稱，後台用它判斷網址是否重複）。寫法：article: { default: { title: "標題", slug: "my-slug" } }，或照 get_schema 的區塊陣列格式，在 key 為 default 的區塊填 slug 欄位的 value。')
     const slug = uniqueSlug(await collectSlugs(t), wanted)
     field.value = slug
 
@@ -223,7 +247,7 @@ async function createItem(ctx: McpContext, t: ContentTarget, content: ContentBod
 export function registerWriteTools(server: McpServer, ctx: McpContext): void {
   server.registerTool('write_single_draft', {
     title: '寫入單頁草稿',
-    description: `把內容存成單頁（single）的草稿。${WRITE_NOTE}寫之前先用 get_schema、read_content 讀過結構與現有內容；content 是整份取代草稿（article、aside，必要時 blocks），不是只送有改的欄位。若這一筆已經有別人的草稿，會先擋下並回傳草稿摘要（草稿各欄位內容的前 200 字；後台有提供時附最後修改時間），這時要問 PM 要不要覆蓋，PM 同意再帶 overwrite_draft: true。每次寫入前 console 會先存快照。`,
+    description: `把內容存成單頁（single）的草稿。${WRITE_NOTE}寫之前先用 get_schema、read_content 讀過結構與現有內容；content 用完整區塊陣列時整份取代草稿；用簡寫 { 區塊key: { 欄位key: 值 } } 時只改提到的欄位。若這一筆已經有別人的草稿，會先擋下並回傳草稿摘要（草稿各欄位內容的前 200 字；後台有提供時附最後修改時間），這時要問 PM 要不要覆蓋，PM 同意再帶 overwrite_draft: true。每次寫入前 console 會先存快照。`,
     inputSchema: { site: SITE, id: ID, lang: LANG, content: CONTENT, overwrite_draft: OVERWRITE },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, ({ site, id, lang, content, overwrite_draft }) => runTool(async () => {
@@ -231,7 +255,8 @@ export function registerWriteTools(server: McpServer, ctx: McpContext): void {
     await assertLang(session, lang)
     const t: ContentTarget = { siteId: s.id, siteKey: s.key, session, kind: 'single', id, lang }
     return audited(ctx, 'dcsn.content.write', auditTarget(t), async () => {
-      const out = await writeExisting(ctx, t, { ...content, aside: toFullCategoryBlocks(content.aside, id) as ContentBody['aside'] }, overwrite_draft === true)
+      const expanded = await expandContent(content, currentBase(t))
+      const out = await writeExisting(ctx, t, { ...expanded, aside: toFullCategoryBlocks(expanded.aside, id) as ContentBody['aside'] }, overwrite_draft === true)
       if (out.blocked) return { result: blockedResult(out.blocked), noop: true }
       return {
         result: { written: true, published: false, version: out.afterVersion, snapshotId: out.snapshotId, message: `已存成草稿，尚未發布。` },
@@ -242,17 +267,17 @@ export function registerWriteTools(server: McpServer, ctx: McpContext): void {
 
   server.registerTool('save_collection_item', {
     title: '寫入集合項目',
-    description: `把內容存成集合（collection）項目的草稿。${WRITE_NOTE}不給 itemId 就是新增一筆：article 的 default 區塊要有 slug，slug 跟既有的重複時會自動加 -2、-3，回傳實際用的 slug 與新的 itemId；新增一律一筆一筆做。給 itemId 就是改既有那一筆（整份取代草稿），若那一筆已有別人的草稿會先擋下並回傳草稿摘要，要問 PM 同意覆蓋才帶 overwrite_draft: true。aside 的分類欄位可以直接寫 { category_<分類id>: { selected: [...] } }，console 會轉成後台要的完整格式。每次寫入前 console 會先存快照。`,
+    description: `把內容存成集合（collection）項目的草稿。${WRITE_NOTE}article 與 aside 可以用簡寫 { 區塊key: { 欄位key: 值 } }（例如 article: { default: { title, slug } }），console 會展開成後台要的格式。不給 itemId 就是新增一筆：article 的 default 區塊要有 slug，slug 跟既有的重複時會自動加 -2、-3，回傳實際用的 slug 與新的 itemId；新增一律一筆一筆做。給 itemId 就是改既有那一筆（完整格式整份取代草稿，簡寫只改提到的欄位），若那一筆已有別人的草稿會先擋下並回傳草稿摘要，要問 PM 同意覆蓋才帶 overwrite_draft: true。aside 的分類欄位可以直接寫 { category_<分類id>: { selected: [...] } }，console 會轉成後台要的完整格式。每次寫入前 console 會先存快照。`,
     inputSchema: { site: SITE, id: ID, lang: LANG, content: CONTENT, itemId: z.string().min(1).optional().describe('要修改的那一筆；不給就是新增'), overwrite_draft: OVERWRITE },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, ({ site, id, lang, content, itemId, overwrite_draft }) => runTool(async () => {
     const { site: s, session } = await ctx.sites.resolve(site)
     await assertLang(session, lang)
     const t: ContentTarget = { siteId: s.id, siteKey: s.key, session, kind: 'collection', id, lang, ...(itemId ? { itemId } : {}) }
-    const prepared: ContentBody = { ...content, aside: toFullCategoryBlocks(content.aside, id) as ContentBody['aside'] }
+    const prepare = (c: ContentBody): ContentBody => ({ ...c, aside: toFullCategoryBlocks(c.aside, id) as ContentBody['aside'] })
     if (itemId) {
       return audited(ctx, 'dcsn.content.write', auditTarget(t), async () => {
-        const out = await writeExisting(ctx, t, prepared, overwrite_draft === true)
+        const out = await writeExisting(ctx, t, prepare(await expandContent(content, currentBase(t))), overwrite_draft === true)
         if (out.blocked) return { result: blockedResult(out.blocked), noop: true }
         return {
           result: { written: true, itemId, published: false, version: out.afterVersion, snapshotId: out.snapshotId, message: '已存成草稿，尚未發布。' },
@@ -261,7 +286,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext): void {
       })
     }
     return audited(ctx, 'dcsn.content.create', auditTarget(t), async () => {
-      const out = await createItem(ctx, t, prepared)
+      const out = await createItem(ctx, t, prepare(await expandContent(content, schemaBase(t))))
       return {
         result: {
           written: true, itemId: out.itemId, slug: out.slug, slugAdjusted: out.slug !== out.wanted, published: false,
