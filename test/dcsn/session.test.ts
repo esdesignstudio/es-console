@@ -2,7 +2,7 @@ process.env.TOOLS_ALLOW_PRIVATE = '1'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { dcsnRequest } from '../../layers/dcsn/server/utils/http'
 import { encryptSecret } from '../../layers/dcsn/server/utils/secret'
-import { DcsnAuthError, DcsnSession, dropDcsnSession, getDcsnSession, type SiteCredentials } from '../../layers/dcsn/server/utils/session'
+import { DcsnAuthError, DcsnSession, dropDcsnSession, getDcsnSession, sessionCookieFrom, type SiteCredentials } from '../../layers/dcsn/server/utils/session'
 import { startFakeDcsn, type FakeDcsn } from './fakeDcsn'
 
 const KEY = 'k'.repeat(32)
@@ -159,5 +159,77 @@ describe('getDcsnSession / dropDcsnSession', () => {
     expect(getDcsnSession(cred({ siteId: 'other' }), KEY)).not.toBe(a)
     dropDcsnSession('shared')
     expect(getDcsnSession(cred({ siteId: 'shared' }), KEY)).not.toBe(a)
+  })
+})
+
+describe('新版臘腸狗：cookie 登入', () => {
+  let cf: FakeDcsn
+  let tf: FakeDcsn
+  const ccred = (base: string, over: Partial<SiteCredentials> = {}): SiteCredentials =>
+    ({ siteId: 'c1', backendUrl: base, username: 'dev', passwordEnc: encryptSecret(PW, KEY), ...over })
+  beforeAll(async () => {
+    cf = await startFakeDcsn({
+      now,
+      users: { dev: { password: PW, role: 'developer' } },
+      routes: { 'POST /dcsn/echo': (req, ctx) => (req.user ? ctx.send(200, { ok: true }) : ctx.send(401, { error: 'unauthorized' })) },
+    })
+    tf = await startFakeDcsn({ now, users: { dev: { password: PW, role: 'developer' } }, cookieAuth: true, twoFactor: true })
+  })
+  afterAll(async () => { await cf.close(); await tf.close() })
+
+  it('用 admin_session cookie 帶憑證，不帶 Bearer；寫入有 X-CMS-Request', async () => {
+    const c2 = await startFakeDcsn({
+      now,
+      users: { dev: { password: PW, role: 'developer' } },
+      cookieAuth: true,
+      routes: { 'POST /dcsn/echo': (req, ctx) => (req.user ? ctx.send(200, { ok: true }) : ctx.send(401, { error: 'unauthorized' })) },
+    })
+    try {
+      const s = new DcsnSession(ccred(c2.base), KEY, now)
+      const r = await s.call('GET', '/dcsn/get_login_user')
+      expect(r.status).toBe(200)
+      expect((r.json as { role: string }).role).toBe('developer')
+      const w = await s.call('POST', '/dcsn/echo', { body: { json: {} } })
+      expect(w.status).toBe(200)
+      const used = c2.calls.filter(c => c.path !== '/dcsn/login')
+      expect(used.every(c => /admin_session=fake\.dev\.\d+/.test(String(c.headers.cookie)) && !c.headers.authorization)).toBe(true)
+      expect(c2.calls.find(c => c.path === '/dcsn/echo')?.headers['x-cms-request']).toBe('1')
+    } finally { await c2.close() }
+  })
+
+  it('cookie 失效（別人登入）後重登一次', async () => {
+    const c3 = await startFakeDcsn({ now, users: { dev: { password: PW, role: 'developer' } }, cookieAuth: true })
+    try {
+      const s = new DcsnSession(ccred(c3.base), KEY, now)
+      await s.call('GET', '/dcsn/get_login_user')
+      await dcsnRequest(c3.base, 'POST', '/dcsn/login', { body: { form: { username: 'dev', password: PW } } })
+      const n = c3.calls.filter(c => c.path === '/dcsn/login').length
+      const r = await s.call('GET', '/dcsn/get_login_user')
+      expect(r.status).toBe(200)
+      expect(c3.calls.filter(c => c.path === '/dcsn/login').length - n).toBe(1)
+    } finally { await c3.close() }
+  })
+
+  it('舊版（回應有 token）仍用 Bearer', async () => {
+    const s = new DcsnSession(ccred(cf.base), KEY, now)
+    expect((await s.call('GET', '/dcsn/get_login_user')).status).toBe(200)
+    const last = cf.calls.at(-1)!
+    expect(String(last.headers.authorization)).toMatch(/^Bearer fake\.dev\./)
+    expect(last.headers.cookie).toBeUndefined()
+  })
+
+  it('開了兩步驟驗證 → TWO_FACTOR_REQUIRED，並封鎖 30 分鐘', async () => {
+    const s = new DcsnSession(ccred(tf.base), KEY, now)
+    await expect(s.call('GET', '/dcsn/get_login_user')).rejects.toMatchObject({ code: 'TWO_FACTOR_REQUIRED' })
+    const n = tf.calls.filter(c => c.path === '/dcsn/login').length
+    await expect(s.call('GET', '/dcsn/get_login_user')).rejects.toMatchObject({ code: 'LOGIN_BLOCKED' })
+    expect(tf.calls.filter(c => c.path === '/dcsn/login').length).toBe(n)
+  })
+
+  it('sessionCookieFrom：只取 admin_session、忽略清除用的空值', () => {
+    expect(sessionCookieFrom(undefined)).toBeNull()
+    expect(sessionCookieFrom(['other=1; Path=/', 'admin_session=abc.def; Path=/dcsn; HttpOnly'])).toBe('abc.def')
+    expect(sessionCookieFrom(['admin_session=; Path=/dcsn; Max-Age=0'])).toBeNull()
+    expect(sessionCookieFrom(['xadmin_session=zzz'])).toBeNull()
   })
 })

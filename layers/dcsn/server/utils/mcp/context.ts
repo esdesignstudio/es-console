@@ -74,6 +74,7 @@ const HTTP_MESSAGES: Record<DcsnHttpError['code'], string> = {
 export function toolError(e: unknown): CallToolResult {
   const out = (message: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text: message }] })
   if (e instanceof ToolError) return out(e.message)
+  if (e instanceof DcsnAuthError && e.code === 'TWO_FACTOR_REQUIRED') return out('臘腸狗後台開了兩步驟驗證，專用帳號無法登入，已暫停 30 分鐘，請聯絡 ES 處理')
   if (e instanceof DcsnAuthError) return out('專用帳號登入失敗，已暫停 30 分鐘，請到 console 檢查站台設定')
   if (e instanceof DcsnHttpError) return out(HTTP_MESSAGES[e.code])
   if (e instanceof Error && e.message === 'BAD_PATH') return out('代號含有不允許的字元，請確認後再試。')

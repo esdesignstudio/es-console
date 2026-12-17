@@ -8,7 +8,7 @@ import { assertPublicUrl } from '../../../tools/server/utils/ssrf'
 import type { DcsnEnv, SiteCreateInput, SitePatchInput, SiteView } from '../../shared/types'
 import { OPEN_HOURS, canWrite, isSiteOpen, type OpenHours } from './enabled'
 import { decryptSecret, encryptSecret } from './secret'
-import { DcsnSession, dropDcsnSession, type SiteCredentials } from './session'
+import { DcsnAuthError, DcsnSession, dropDcsnSession, type SiteCredentials } from './session'
 
 /**
  * 臘腸狗管理員的角色字串（get_login_user 回傳的 role）。
@@ -182,7 +182,10 @@ async function checkAdminLogin(d: SitesDeps, cred: LoginCheck): Promise<void> {
   let role: string
   try {
     role = (await d.verifyLogin(cred)).role
-  } catch {
+  } catch (e) {
+    // 兩步驟驗證與鎖帳號要分開講，否則 PM 會一直重試帳密，反而把帳號鎖住
+    if (e instanceof DcsnAuthError && e.code === 'TWO_FACTOR_REQUIRED') throw bad('站台後台開了兩步驟驗證，專用帳號無法登入')
+    if (e instanceof DcsnAuthError && e.code === 'ACCOUNT_LOCKED') throw bad('專用帳號已被後台鎖定，請稍後再試')
     throw bad('專用帳號登入失敗')
   }
   if (!(DCSN_ADMIN_ROLES as readonly string[]).includes(role)) throw bad('專用帳號不是管理員')

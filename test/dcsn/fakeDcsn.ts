@@ -42,6 +42,10 @@ export interface FakeDcsn {
 export interface FakeOpts extends Partial<Omit<FakeState, 'users'>> {
   users?: Record<string, { password: string; role: string; name?: string }>
   now?: () => number
+  /** 模擬新版臘腸狗：登入只發 admin_session cookie（不回 token）、只認 cookie、寫入要帶 X-CMS-Request: 1 */
+  cookieAuth?: boolean
+  /** 模擬開了兩步驟驗證：帳密正確也只回 requires_2fa */
+  twoFactor?: boolean
   /** 額外路由（method + path 樣式，如 'GET /dcsn/single/:id'） */
   routes?: Record<string, FakeHandler>
 }
@@ -85,12 +89,18 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
   }
   delete (state as Record<string, unknown>).now
   delete (state as Record<string, unknown>).routes
+  const cookieAuth = !!opts.cookieAuth
+  const twoFactor = !!opts.twoFactor
+  delete (state as Record<string, unknown>).cookieAuth
+  delete (state as Record<string, unknown>).twoFactor
   const calls: FakeCall[] = []
 
   const send = (status: number, json: unknown): FakeRes => ({ status, json })
-  const authUser = (header: string | undefined) => {
-    const m = /^Bearer (.+)$/.exec(header ?? '')
-    const t = /^fake\.(.+)\.(\d+)$/.exec(m?.[1] ?? '')
+  const authUser = (headers: IncomingMessage['headers']) => {
+    const raw = cookieAuth
+      ? /(?:^|;\s*)admin_session=([^;]+)/.exec(headers.cookie ?? '')?.[1]
+      : /^Bearer (.+)$/.exec(headers.authorization ?? '')?.[1]
+    const t = /^fake\.(.+)\.(\d+)$/.exec(raw ?? '')
     const u = t && state.users[t[1]!]
     return u && u.tokenVersion === Number(t![2]) ? { username: t![1]!, user: u } : null
   }
@@ -111,8 +121,12 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
       }
       u.failed = 0
       u.lockedUntil = undefined
+      if (twoFactor) return ctx.send(200, { requires_2fa: true, challenge_id: 'c1', expires_in: 600, email: 'd***@example.test' })
       u.tokenVersion = (u.tokenVersion ?? 0) + 1
-      return ctx.send(200, { token: `fake.${b.username}.${u.tokenVersion}`, name: u.name ?? b.username, role: u.role, email: `${b.username}@example.test`, language: 'zh-TW' })
+      const token = `fake.${b.username}.${u.tokenVersion}`
+      const who = { name: u.name ?? b.username, role: u.role, email: `${b.username}@example.test`, language: 'zh-TW' }
+      if (cookieAuth) return { status: 200, json: { success: true, ...who }, headers: { 'Set-Cookie': `admin_session=${token}; Path=/dcsn; Max-Age=86400; HttpOnly; SameSite=Lax` } }
+      return ctx.send(200, { token, ...who })
     },
     'GET /dcsn/get_login_user': (req, ctx) => {
       if (!req.user) return ctx.send(401, { error: 'unauthorized' })
@@ -345,11 +359,13 @@ export async function startFakeDcsn(opts: FakeOpts = {}): Promise<FakeDcsn> {
     const method = rq.method ?? 'GET'
     calls.push({ method, path: url.pathname, query, body, headers: rq.headers })
     let out: FakeRes = { status: 404, json: { error: 'not_found' } }
-    for (const r of routes) {
+    const csrfFail = cookieAuth && !['GET', 'HEAD', 'OPTIONS'].includes(method) && rq.headers['x-cms-request'] !== '1'
+    if (csrfFail) out = { status: 403, json: { error: 'error.forbidden' } }
+    else for (const r of routes) {
       const m = r.method === method && r.re.exec(url.pathname)
       if (!m) continue
       const params = Object.fromEntries(r.names.map((n, i) => [n, decodeURIComponent(m[i + 1]!)]))
-      const res = await r.h({ method, path: url.pathname, query, body, headers: rq.headers, user: authUser(rq.headers.authorization), params }, { state, now, send })
+      const res = await r.h({ method, path: url.pathname, query, body, headers: rq.headers, user: authUser(rq.headers), params }, { state, now, send })
       if (res) out = res
       break
     }

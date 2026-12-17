@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 vi.mock('../../layers/dcsn/server/utils/session', async (orig) => ({ ...(await orig<typeof import('../../layers/dcsn/server/utils/session')>()), dropDcsnSession: vi.fn() }))
 
 import { decryptSecret } from '../../layers/dcsn/server/utils/secret'
-import { dropDcsnSession } from '../../layers/dcsn/server/utils/session'
+import { DcsnAuthError, dropDcsnSession } from '../../layers/dcsn/server/utils/session'
 import {
   DCSN_ADMIN_ROLES, closeDcsnSite, createDcsnSite, openDcsnSite, siteCredentials, toSiteView, updateDcsnSite, verifyLoginWith,
   type SitesDeps,
@@ -44,6 +44,17 @@ describe('createDcsnSite', () => {
     const { deps, repo } = setup({ verifyLogin: async () => { throw new Error('LOGIN_FAILED') } })
     await expect(createDcsnSite(deps, input)).rejects.toMatchObject({ statusCode: 400, message: '專用帳號登入失敗' })
     expect(repo.rows).toHaveLength(0)
+  })
+
+  it('新增：站台開了兩步驟驗證 → 400 另外說明，不存檔', async () => {
+    const { deps, repo } = setup({ verifyLogin: async () => { throw new DcsnAuthError('TWO_FACTOR_REQUIRED') } })
+    await expect(createDcsnSite(deps, input)).rejects.toMatchObject({ statusCode: 400, message: '站台後台開了兩步驟驗證，專用帳號無法登入' })
+    expect(repo.rows).toHaveLength(0)
+  })
+
+  it('新增：帳號被鎖 → 400 另外說明', async () => {
+    const { deps } = setup({ verifyLogin: async () => { throw new DcsnAuthError('ACCOUNT_LOCKED') } })
+    await expect(createDcsnSite(deps, input)).rejects.toMatchObject({ statusCode: 400, message: '專用帳號已被後台鎖定，請稍後再試' })
   })
 
   it.each(['admin', 'editor', ''])('新增：角色 %j 不是管理員 → 400「專用帳號不是管理員」', async (role) => {
@@ -195,5 +206,25 @@ describe('verifyLoginWith（真的打假伺服器）', () => {
     await expect(verifyLoginWith(KEY, { backendUrl: fake.base, username: 'boss', password: PW })).resolves.toEqual({ role: 'editor' })
     await expect(verifyLoginWith(KEY, { backendUrl: fake.base, username: 'dev', password: PW })).resolves.toEqual({ role: 'developer' })
     await expect(verifyLoginWith(KEY, { backendUrl: fake.base, username: 'boss', password: 'wrong' })).rejects.toBeTruthy()
+  })
+})
+
+describe('verifyLoginWith：新版臘腸狗（cookie 登入）', () => {
+  let fake: FakeDcsn
+  let fake2fa: FakeDcsn
+  beforeAll(async () => {
+    process.env.TOOLS_ALLOW_PRIVATE = '1'
+    const users = { dev: { password: PW, role: DCSN_ADMIN_ROLES[0] } }
+    fake = await startFakeDcsn({ users, cookieAuth: true })
+    fake2fa = await startFakeDcsn({ users, cookieAuth: true, twoFactor: true })
+  })
+  afterAll(async () => { delete process.env.TOOLS_ALLOW_PRIVATE; await fake.close(); await fake2fa.close() })
+
+  it('登入回應沒有 token、只有 cookie 也能驗證成功', async () => {
+    await expect(verifyLoginWith(KEY, { backendUrl: fake.base, username: 'dev', password: PW })).resolves.toEqual({ role: 'developer' })
+  })
+
+  it('開了兩步驟驗證 → TWO_FACTOR_REQUIRED', async () => {
+    await expect(verifyLoginWith(KEY, { backendUrl: fake2fa.base, username: 'dev', password: PW })).rejects.toMatchObject({ code: 'TWO_FACTOR_REQUIRED' })
   })
 })

@@ -10,7 +10,13 @@ export type DcsnBody =
   | { form: Record<string, string> }
   | { multipart: { field: string; filename: string; contentType: string; data: Buffer } }
 
-export interface DcsnResponse { status: number; json: unknown; text: string }
+export interface DcsnResponse {
+  status: number
+  json: unknown
+  text: string
+  /** 回應的 Set-Cookie（新版臘腸狗登入把憑證放在 admin_session cookie）；只給 session.ts 讀，不能進 log 或回應。 */
+  setCookies?: string[]
+}
 
 export type DcsnHttpErrorCode = 'REDIRECT' | 'TOO_LARGE' | 'TIMEOUT' | 'BLOCKED_URL' | 'NETWORK'
 
@@ -42,7 +48,7 @@ export async function dcsnRequest(
   base: string,
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
-  opts: { token?: string; query?: Record<string, string | number | undefined>; body?: DcsnBody; timeoutMs?: number } = {},
+  opts: { token?: string; cookie?: string; query?: Record<string, string | number | undefined>; body?: DcsnBody; timeoutMs?: number } = {},
 ): Promise<DcsnResponse> {
   // 路徑只准是 /dcsn/ 底下的純路徑：query 走 opts.query；擋掉會被 URL 正規化繞出去的寫法
   if (!path.startsWith('/dcsn/')
@@ -62,8 +68,10 @@ export async function dcsnRequest(
     if (v !== undefined) url.searchParams.set(k, String(v))
   }
   const { type, data } = encodeBody(opts.body)
-  const headers: Record<string, string | number> = { Accept: 'application/json' }
+  // X-CMS-Request：新版臘腸狗的寫入請求沒帶這個標頭會回 403（CSRF 防護）；舊版會忽略，一律帶上。
+  const headers: Record<string, string | number> = { 'Accept': 'application/json', 'X-CMS-Request': '1' }
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`
+  if (opts.cookie) headers.Cookie = opts.cookie
   if (type && data) { headers['Content-Type'] = type; headers['Content-Length'] = data.length }
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
@@ -105,7 +113,8 @@ export async function dcsnRequest(
         const text = Buffer.concat(chunks).toString('utf8')
         let json: unknown = null
         try { json = JSON.parse(text) } catch { /* 非 JSON 回應 */ }
-        resolve({ status, json, text })
+        const sc = res.headers['set-cookie']
+        resolve({ status, json, text, ...(sc?.length ? { setCookies: sc } : {}) })
       })
       res.on('error', () => fail(new DcsnHttpError('NETWORK')))
     })
