@@ -17,11 +17,14 @@
           <UFormField label="站台代號"><UInput :model-value="site.site_id" disabled class="w-full" /></UFormField>
           <UFormField label="名稱"><UInput v-model="form.name" class="w-full" /></UFormField>
           <UFormField label="客戶ID"><UInput v-model="form.customer_id" class="w-full" /></UFormField>
-          <UFormField label="額度（美金）" :error="quotaError || undefined"><UInput v-model.number="form.quota_usd" type="number" min="0" step="0.01" class="w-full" /></UFormField>
-          <UFormField label="期間起日（台北）"><UInput v-model="form.start" type="date" class="w-full" /></UFormField>
-          <UFormField label="期間最後一天（台北，含）"><UInput v-model="form.end" type="date" class="w-full" /></UFormField>
+          <UFormField label="每月額度（美金）" hint="每月 1 號（台北）重新計算" :error="quotaError || undefined"><UInput v-model.number="form.quota_usd" type="number" min="0" step="0.01" class="w-full" /></UFormField>
+          <UFormField label="合約起日（台北）"><UInput v-model="form.start" type="date" class="w-full" /></UFormField>
+          <UFormField label="合約最後一天（台北，含）"><UInput v-model="form.end" type="date" class="w-full" /></UFormField>
           <div class="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
-            <p class="sc-soft">已用 <span class="sc-money">{{ formatUsd(site.used_usd) }}</span>（{{ pctText }}）；期間設定後無法清除，只能改日期。</p>
+            <p class="sc-soft">
+              <template v-if="site.month_start">本月已用 <span class="sc-money">{{ formatUsd(site.used_usd) }}</span>（{{ pctText }}，{{ monthText }}）</template>
+              <template v-else>目前不在合約期間內，AI 呼叫會被拒絕</template>；合約期間設定後無法清除，只能改日期。
+            </p>
             <UButton type="submit" label="儲存" :loading="saving" :disabled="saving || !dirty || !!quotaError" />
           </div>
         </form>
@@ -77,15 +80,18 @@
             <thead>
               <tr>
                 <th>月份</th><th class="sc-th-right">呼叫次數</th><th class="sc-th-right">輸入 token</th>
-                <th class="sc-th-right">輸出 token</th><th class="sc-th-right">快取讀 token</th><th class="sc-th-right">快取寫 token</th><th class="sc-th-right">成本 USD</th>
+                <th class="sc-th-right">輸出 token</th><th class="sc-th-right">快取讀 token</th><th class="sc-th-right">快取寫 token</th><th class="sc-th-right">成本 USD</th><th>依功能</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="m in months" :key="m.month">
                 <td>{{ m.month }}</td><td class="sc-td-right sc-num">{{ m.calls }}</td><td class="sc-td-right sc-num">{{ m.input_tokens }}</td>
                 <td class="sc-td-right sc-num">{{ m.output_tokens }}</td><td class="sc-td-right sc-num">{{ m.cache_read_tokens }}</td><td class="sc-td-right sc-num">{{ m.cache_write_tokens }}</td><td class="sc-td-right sc-money">{{ formatUsd(m.cost_usd) }}</td>
+                <td>
+                  <span v-for="g in sumByGroup(m.kinds)" :key="g.group" class="kind-chip" :title="kindTitle(m, g.group)">{{ g.group }} <span class="sc-money">{{ formatUsd(g.cost_usd) }}</span></span>
+                </td>
               </tr>
-              <tr v-if="!months.length"><td colspan="7" class="py-6 text-center sc-soft">沒有用量</td></tr>
+              <tr v-if="!months.length"><td colspan="8" class="py-6 text-center sc-soft">沒有用量</td></tr>
             </tbody>
           </table>
         </div>
@@ -100,6 +106,7 @@
 <script setup lang="ts">
 import type { AiSite, AiSitePatch, AiUsageMonth } from '../../../../shared/types'
 import { formatUsd, periodFromApi, periodToApi, usagePercent } from '../../../utils/aiDates'
+import { kindGroup, kindLabel, sumByGroup } from '../../../utils/aiKinds'
 
 const route = useRoute()
 const id = computed(() => String(route.params.id))
@@ -116,6 +123,18 @@ const pctText = computed(() => {
   const p = site.value ? usagePercent(site.value.used_usd, site.value.quota_usd) : null
   return p === null ? '未設額度' : `${Math.floor(p)}%`
 })
+
+// 本計費月的範圍（台北日期，最後一天含）
+const monthText = computed(() => {
+  const p = site.value ? periodFromApi(site.value.month_start, site.value.month_end) : null
+  return p?.start ? `${p.start}～${p.end}` : ''
+})
+
+// 滑過群組時列出各步驟的次數與費用
+function kindTitle(m: AiUsageMonth, group: string): string {
+  return (m.kinds ?? []).filter(k => kindGroup(k.kind) === group)
+    .map(k => `${kindLabel(k.kind)}：${k.calls} 次，${formatUsd(k.cost_usd)}`).join('\n')
+}
 
 // 清空欄位時 v-model.number 會給空字串；空白、非數字、負數都不能存
 const quotaError = computed(() => {
@@ -282,4 +301,5 @@ useHead({ title: computed(() => `${id.value} - AI 站台 - ES Console`) })
   .site-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
   .site-usage { grid-column: 1 / -1; }
 }
+.kind-chip { display: inline-block; margin-right: var(--sc-space-3); white-space: nowrap; }
 </style>

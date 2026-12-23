@@ -1,4 +1,4 @@
-import type { AiSite, AiSitePatch, AiUsageMonth } from '../../shared/types'
+import type { AiPricing, AiSite, AiSitePatch, AiUsageMonth } from '../../shared/types'
 
 // AI 站台管理的 API 呼叫（打 console 自己的 /api/ai/*）。
 export function useAiSites() {
@@ -13,5 +13,6 @@ export function useAiSites() {
     setKey: (id: string, key: string) => api<{ anthropic_key_last4: string }>(`${base}/${enc(id)}/anthropic-key`, { method: 'PUT', body: { key } }),
     rotateToken: (id: string) => api<{ token: string }>(`${base}/${enc(id)}/token`, { method: 'POST' }),
     usage: (id: string, from: string, to: string) => api<{ months: AiUsageMonth[] }>(`${base}/${enc(id)}/usage`, { query: { from, to } }),
+    pricing: (from: string, to: string) => api<AiPricing>('/api/ai/pricing', { query: { from, to } }),
   }
 }
