@@ -79,17 +79,17 @@
           <table class="sc-table">
             <thead>
               <tr>
-                <th>月份</th><th class="sc-th-right">呼叫次數</th><th class="sc-th-right">輸入 token</th>
-                <th class="sc-th-right">輸出 token</th><th class="sc-th-right">快取讀 token</th><th class="sc-th-right">快取寫 token</th><th class="sc-th-right">成本 USD</th><th>依功能</th>
+                <th>月份</th><th class="sc-th-right">呼叫次數</th><th class="sc-th-right">成本 USD</th><th>依功能</th>
+                <th class="sc-th-right">輸入 token</th><th class="sc-th-right">輸出 token</th><th class="sc-th-right">快取讀 token</th><th class="sc-th-right">快取寫 token</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="m in months" :key="m.month">
-                <td>{{ m.month }}</td><td class="sc-td-right sc-num">{{ m.calls }}</td><td class="sc-td-right sc-num">{{ m.input_tokens }}</td>
-                <td class="sc-td-right sc-num">{{ m.output_tokens }}</td><td class="sc-td-right sc-num">{{ m.cache_read_tokens }}</td><td class="sc-td-right sc-num">{{ m.cache_write_tokens }}</td><td class="sc-td-right sc-money">{{ formatUsd(m.cost_usd) }}</td>
+                <td class="sc-nowrap">{{ m.month }}</td><td class="sc-td-right sc-num">{{ m.calls }}</td><td class="sc-td-right sc-money">{{ formatUsd(m.cost_usd) }}</td>
                 <td>
                   <span v-for="g in sumByGroup(m.kinds)" :key="g.group" class="kind-chip" :title="kindTitle(m, g.group)">{{ g.group }} <span class="sc-money">{{ formatUsd(g.cost_usd) }}</span></span>
                 </td>
+                <td class="sc-td-right sc-num">{{ m.input_tokens }}</td><td class="sc-td-right sc-num">{{ m.output_tokens }}</td><td class="sc-td-right sc-num">{{ m.cache_read_tokens }}</td><td class="sc-td-right sc-num">{{ m.cache_write_tokens }}</td>
               </tr>
               <tr v-if="!months.length"><td colspan="8" class="py-6 text-center sc-soft">沒有用量</td></tr>
             </tbody>
