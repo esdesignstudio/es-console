@@ -6,6 +6,8 @@ describe('aiKinds', () => {
     expect(kindLabel('fill')).toBe('AI 上稿・填入欄位')
     expect(kindLabel('find_guide')).toBe('找東西・回答操作問題')
     expect(kindGroup('translate')).toBe('編輯助手')
+    expect(kindLabel('find_edit')).toBe('找東西・改欄位')
+    expect(kindLabel('upload_scope')).toBe('AI 上稿・判斷範圍')
   })
 
   it('新代號直接顯示代號、群組為其他', () => {

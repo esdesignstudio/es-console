@@ -7,6 +7,7 @@ const KINDS: Record<string, { group: string, step: string }> = {
   map: { group: 'AI 上稿', step: '對應頁面' },
   fill: { group: 'AI 上稿', step: '填入欄位' },
   review: { group: 'AI 上稿', step: '檢查' },
+  upload_scope: { group: 'AI 上稿', step: '判斷範圍' },
   compose: { group: 'AI 上稿', step: '整理段落' },
   seo: { group: '編輯助手', step: 'SEO 建議' },
   alt: { group: '編輯助手', step: '圖片替代文字' },
@@ -16,6 +17,7 @@ const KINDS: Record<string, { group: string, step: string }> = {
   find_interpret: { group: '找東西', step: '理解問題' },
   find_pick: { group: '找東西', step: '挑選結果' },
   find_guide: { group: '找東西', step: '回答操作問題' },
+  find_edit: { group: '找東西', step: '改欄位' },
 }
 
 /** 功能群組（AI 上稿、編輯助手、找東西）；不認得的代號回「其他」 */
