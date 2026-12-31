@@ -1,4 +1,5 @@
-// 檢查紀錄：只新增，30 天後由 TTL 索引自動刪除。
+// 檢查紀錄：只新增，1 年後由 TTL 索引自動刪除。
+// 改期限時，已經存在的索引不會跟著變，要另外用 collMod 改（deploy/monitor-sync.sh history 會改）。
 import mongoose from 'mongoose'
 
 const HealthCheckLogSchema = new mongoose.Schema({
@@ -21,7 +22,7 @@ const HealthCheckLogSchema = new mongoose.Schema({
 }, { versionKey: false })
 export type HealthCheckLogDoc = mongoose.InferSchemaType<typeof HealthCheckLogSchema>
 
-HealthCheckLogSchema.index({ checkedAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 30 })
+HealthCheckLogSchema.index({ checkedAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 365 })
 HealthCheckLogSchema.index({ siteId: 1, checkedAt: -1 })
 
 export const HealthCheckLog = (mongoose.models.HealthCheckLog as mongoose.Model<HealthCheckLogDoc> | undefined)

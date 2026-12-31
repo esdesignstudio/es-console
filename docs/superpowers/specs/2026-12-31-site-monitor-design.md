@@ -21,7 +21,6 @@
 - Console 改用 console.sauce-stack.co。
 
 ## 不做
-- 不搬舊檢查紀錄（畫面只用最近 24 小時，並行一天就補滿）。舊紀錄在 Studio Core 的資料庫保留到 30 天自動過期。
 - 不搬 Studio Core 儀表板的「系統監控」（Glances，看的是 ss-sit 主機）。
 - 不改異常判定、檢查頻率，也不加「連續失敗幾次才通知」。
 - 不加角色或管理員名單。
@@ -45,7 +44,7 @@
 ## 第二部分：Console 的 `layers/monitor`
 **資料（Console 的 Mongo）**
 - `monitoredsites`：`name`、`url`、`enabled`、`category`（project／customer／internal／other）、`projectId`、`customerId`（Studio Core 的 id，字串或 null）、`notes`、`createdBy`（SSO sub）、時間戳。`_id` 沿用 Studio Core 的。
-- `healthchecklogs`：欄位同 Studio Core，去掉 `projectId`；`checkedAt` TTL 30 天，索引 `{siteId, checkedAt:-1}`。
+- `healthchecklogs`：欄位同 Studio Core，去掉 `projectId`；`checkedAt` TTL 1 年，索引 `{siteId, checkedAt:-1}`。
 - `monitordirectories`：只有一份，存最後一次成功讀到的客戶／專案名稱與時間。
 
 **名稱同步**
@@ -104,3 +103,9 @@
 
 ## 留給實作決定
 檔案切分、元件命名、比對腳本的形式、Discord 訊息排版、側欄圖示與順序。
+
+## 補充：舊檢查紀錄（2026-12-31 Les 決定搬全部）
+- `deploy/monitor-sync.sh history` 搬 Studio Core 全部紀錄（約 5 個月），保留期限從 30 天改 1 年。
+- 只搬 Console 第一次排程檢查之前的，兩邊並行期間的不重複；沿用原本的 `_id`，重跑不會重複。
+- Studio Core 沒有分排程與手動，搬過來一律記成 `scheduled`。沒有對應監控項目的舊格式紀錄（2026-08-05 以前）不搬。
+- 畫面仍只顯示最近 24 小時。

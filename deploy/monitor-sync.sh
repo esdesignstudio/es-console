@@ -4,8 +4,10 @@
 #   deploy/monitor-sync.sh plan      # 唯讀：列出匯入會新增、更新、刪除哪些項目
 #   deploy/monitor-sync.sh import    # 以 Studio Core 為準，整份對齊到 Console（會先問一次）
 #   deploy/monitor-sync.sh compare   # 唯讀：比對兩邊每個項目最近一次檢查的狀態
+#   deploy/monitor-sync.sh history-plan  # 唯讀：列出會搬多少筆舊檢查紀錄
+#   deploy/monitor-sync.sh history       # 把舊檢查紀錄搬到 Console，並把保留期限改成 1 年（會先問一次）
 #
-# import 前先在 Console 主機跑一次 deploy/backup-mongo.sh，要退回時才有東西可還原。
+# import、history 前先在 Console 主機跑一次 deploy/backup-mongo.sh，要退回時才有東西可還原。
 # 切換通知之後就不要再 import：那時以 Console 為準，再匯入會蓋掉同事在 Console 的修改。
 # Studio Core 只讀不寫。資料庫密碼用容器自己的環境變數，不會印出來。
 set -euo pipefail
@@ -15,7 +17,7 @@ SC_MONGO=${SC_MONGO:-studio-core-mongodb}
 CONSOLE_HOST=${CONSOLE_HOST:-ss-uat}
 CONSOLE_MONGO=${CONSOLE_MONGO:-es-console-mongo-1}
 MODE=${1:-}
-case "$MODE" in plan | import | compare) ;; *) sed -n '2,11p' "$0"; exit 1 ;; esac
+case "$MODE" in plan | import | compare | history-plan | history) ;; *) sed -n '2,14p' "$0"; exit 1 ;; esac
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -24,6 +26,70 @@ trap 'rm -rf "$TMP"' EXIT
 on() { local host=$1; shift; if [ "$host" = local ]; then bash -c "$*"; else ssh "$host" "$*"; fi; }
 sc_mongosh() { on "$SC_HOST" "docker exec -i $SC_MONGO sh -c 'exec mongosh --quiet --norc \${MONGO_INITDB_ROOT_USERNAME:+-u \"\$MONGO_INITDB_ROOT_USERNAME\" -p \"\$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin} studio-core --file /dev/stdin'"; }
 console_mongosh() { on "$CONSOLE_HOST" "docker exec -i $CONSOLE_MONGO mongosh --quiet --norc es_console --file /dev/stdin"; }
+
+if [ "$MODE" = history-plan ] || [ "$MODE" = history ]; then
+  STAGING=healthchecklogs_sc_import
+  # 只搬 Console 第一次排程檢查那一分鐘之前的，並行期間兩邊都有的不重複
+  echo 'const f = db.healthchecklogs.find({ source: "scheduled" }).sort({ checkedAt: 1 }).limit(1).toArray()[0]
+    const m = db.monitorimports.findOne({ _id: "studio-core-history" })
+    const cut = m ? m.before : f && new Date(Math.floor(f.checkedAt / 60000) * 60000)
+    print("BEGIN" + JSON.stringify({ before: cut || null, ids: db.monitoredsites.distinct("_id").map(String) }))' \
+    | console_mongosh | sed -n 's/^BEGIN//p' > "$TMP/scope.json"
+  python3 - "$TMP/scope.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+if not s['ids'] or not s['before']: sys.exit('Console 還沒有監控項目或排程檢查紀錄，先 import 並等第一輪檢查')
+PY
+  { printf 'const scope = '; cat "$TMP/scope.json"; printf ';\nconst MODE = "%s";\n' "$MODE"; cat <<'JS'
+const q = { siteId: { $in: scope.ids.map(i => ObjectId(i)) }, checkedAt: { $lt: new Date(scope.before) } }
+const KEEP = ['siteId', 'url', 'checkedAt', 'status', 'httpStatus', 'responseMs', 'redirectCount', 'finalUrl', 'server', 'title', 'error']
+if (MODE === 'history') db.healthchecklogs.find(q).forEach((l) => {
+  const d = { _id: l._id, source: 'scheduled' }
+  for (const k of KEEP) if (l[k] !== undefined && l[k] !== null) d[k] = l[k]
+  print('ROW' + EJSON.stringify(d, { relaxed: false }))
+})
+const n = s => db.healthchecklogs.countDocuments({ ...q, ...s })
+const edge = (d) => {
+  const l = db.healthchecklogs.find(q).sort({ checkedAt: d }).limit(1).toArray()[0]
+  return l ? l.checkedAt.toISOString().slice(0, 16) : '—'
+}
+print('COUNT' + n({}))
+print(`INFO要搬 ${n({})} 筆（異常 ${n({ status: 'down' })}、警告 ${n({ status: 'warning' })}），${edge(1)} 到 ${edge(-1)}（UTC）；沒有對應監控項目而不搬 ${db.healthchecklogs.countDocuments({ checkedAt: q.checkedAt, siteId: { $nin: q.siteId.$in } })} 筆`)
+JS
+  } > "$TMP/history-export.js"
+  if [ "$MODE" = history ] && [ "${YES:-}" != 1 ]; then
+    sed 's/^const MODE = "history"/const MODE = "history-plan"/' "$TMP/history-export.js" | sc_mongosh | sed -n 's/^INFO//p'
+    printf '以上會寫進 %s 的 Console，並把保留期限改成 1 年。輸入 yes 繼續：' "$CONSOLE_HOST"
+    read -r answer
+    [ "$answer" = yes ] || { echo '已取消'; exit 1; }
+  fi
+  sc_mongosh < "$TMP/history-export.js" > "$TMP/out"
+  sed -n 's/^INFO//p' "$TMP/out"
+  [ "$MODE" = history ] || exit 0
+  sed -n 's/^ROW//p' "$TMP/out" > "$TMP/rows.json"
+  want=$(sed -n 's/^COUNT//p' "$TMP/out"); got=$(wc -l < "$TMP/rows.json" | tr -d ' ')
+  [ -n "$want" ] && [ "$want" -gt 0 ] && [ "$want" = "$got" ] || { echo "讀到 $got 筆，應該是 ${want:-?} 筆，停止（Console 沒有改動）"; exit 1; }
+  # 先放暫存集合，筆數對了才併進正式的
+  gzip -c "$TMP/rows.json" | on "$CONSOLE_HOST" "gunzip | docker exec -i $CONSOLE_MONGO mongoimport --quiet --db es_console --collection $STAGING --drop"
+  { printf 'const want = %s, before = new Date(%s), S = "%s";\n' "$want" "$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["before"]))' "$TMP/scope.json")" "$STAGING"; cat <<'JS'
+const staged = db[S].countDocuments()
+if (staged !== want) { db[S].drop(); print(`暫存只有 ${staged} 筆，應該是 ${want} 筆，停止（正式紀錄沒有改動）`); quit(1) }
+// 先延長期限再併入，不然超過 30 天的會馬上被刪
+const YEAR = 60 * 60 * 24 * 365
+db.runCommand({ collMod: 'healthchecklogs', index: { keyPattern: { checkedAt: 1 }, expireAfterSeconds: YEAR } })
+const ttl = db.healthchecklogs.getIndexes().find(i => i.key.checkedAt === 1 && Object.keys(i.key).length === 1)?.expireAfterSeconds
+if (ttl !== YEAR) { db[S].drop(); print(`保留期限沒有改成功（${ttl}），停止（正式紀錄沒有改動）`); quit(1) }
+// 記住切點，之後重跑才不會因為搬來的紀錄而算出更早的切點
+db.monitorimports.updateOne({ _id: 'studio-core-history' }, { $set: { before, at: new Date(), count: want } }, { upsert: true })
+const old = db.healthchecklogs.countDocuments()
+db[S].aggregate([{ $merge: { into: 'healthchecklogs', on: '_id', whenMatched: 'keepExisting', whenNotMatched: 'insert' } }])
+db[S].drop()
+const now = db.healthchecklogs.countDocuments()
+print(`完成。新增 ${now - old} 筆，Console 現在有 ${now} 筆檢查紀錄，保留 ${ttl / 86400} 天`)
+JS
+  } | console_mongosh
+  exit
+fi
 
 # 每個項目一份：關聯轉成字串，附上最近一次檢查（compare 用）
 cat > "$TMP/export.js" <<'JS'
