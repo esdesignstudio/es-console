@@ -39,6 +39,14 @@ describe('runScheduledChecks', () => {
     const { deps } = setup({ a: 'up' }, { a: 'down' }, { notify: null })
     expect(await runScheduledChecks(deps)).toMatchObject({ checked: 1, transitions: 1, notified: 0 })
   })
+  it('一個網站的檢查丟例外，其他照樣完成', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { deps } = setup({ a: 'up' }, { a: 'up', b: 'up' })
+    const check = deps.check
+    deps.check = async url => { if (url.includes('a.')) throw new Error('boom'); return check(url) }
+    expect(await runScheduledChecks(deps)).toMatchObject({ checked: 2, up: 1, down: 1, notified: 1 })
+    log.mockRestore()
+  })
   it('沒有名稱資料也照跑；途中被刪的項目不通知', async () => {
     const { deps, notify } = setup({ a: 'up', b: 'up' }, { a: 'down', b: 'down' }, { directory: async () => null, save: async () => new Set(['a']) })
     expect(await runScheduledChecks(deps)).toMatchObject({ checked: 1, notified: 1 })

@@ -67,6 +67,8 @@ describe('真的連線', () => {
       if (req.url === '/go') return void res.writeHead(302, { location: '/ok' }).end()
       if (req.url === '/ok') return void res.writeHead(200, { server: 'demo' }).end(`<title>首頁</title>${'字'.repeat(60_000)}`)
       if (req.url === '/drip') { res.write('a'); const t = setInterval(() => res.write('a'), 20); res.on('close', () => clearInterval(t)) }
+      if (req.url === '/mail') res.writeHead(302, { location: 'mailto:a@b.test' }).end()
+      if (req.url === '/101') res.socket!.end('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n')
       // /hang：不回應
     })
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
@@ -83,6 +85,14 @@ describe('真的連線', () => {
     vi.stubEnv('TOOLS_ALLOW_PRIVATE', '1')
     expect((await checkSite(`${base}/hang`, { idleMs: 80 })).error).toBe('TIMEOUT')
     expect((await checkSite(`${base}/drip`, { idleMs: 80, totalMs: 200 })).error).toBe('TIMEOUT')
+  })
+  it('回 101 或轉到非 http 網址也會結束，算異常', async () => {
+    vi.stubEnv('TOOLS_ALLOW_PRIVATE', '1')
+    expect(await checkSite(`${base}/101`)).toMatchObject({ status: 'down', error: 'NETWORK_ERROR' })
+    expect(await checkSite(`${base}/mail`)).toMatchObject({ status: 'down', error: 'NETWORK_ERROR' })
+  })
+  it('DNS 卡住也受總時限管', async () => {
+    expect((await checkSite('https://a.test', { lookup: () => new Promise(() => {}), totalMs: 50 })).error).toBe('TIMEOUT')
   })
   it('正式環境不連本機', async () => expect((await checkSite(`${base}/ok`)).error).toBe('BLOCKED_URL'))
 })

@@ -25,13 +25,19 @@ export function transitionOf(prev: MonitorStatus | undefined, next: MonitorStatu
   return prev === 'down' ? 'recovered' : null
 }
 
+/** 單一網站的意外只算它自己異常，不讓整輪失敗。 */
+const unexpected = (e: unknown): CheckResult => {
+  console.error('[monitor] 檢查時發生意外', (e as Error | null)?.name ?? 'unknown')
+  return { status: 'down', httpStatus: 0, responseMs: 0, redirectCount: 0, finalUrl: '', error: 'NETWORK_ERROR' }
+}
+
 export async function runScheduledChecks(deps: RunDeps): Promise<RunSummary> {
   const [directory, sites] = await Promise.all([deps.directory(), deps.listEnabled()])
   const summary: RunSummary = { checked: 0, up: 0, warning: 0, down: 0, transitions: 0, notified: 0 }
   if (!sites.length) return summary
 
   const prev = await deps.lastScheduled(sites.map(s => s.id))
-  const rows = await Promise.all(sites.map(async site => ({ site, result: await deps.check(site.url) })))
+  const rows = await Promise.all(sites.map(async site => ({ site, result: await deps.check(site.url).catch(unexpected) })))
   const at = deps.now?.() ?? new Date()
   const saved = await deps.save(rows.map(r => ({ siteId: r.site.id, url: r.site.url, result: r.result })), at)
 

@@ -5,6 +5,7 @@
 #   deploy/monitor-sync.sh import    # 以 Studio Core 為準，整份對齊到 Console（會先問一次）
 #   deploy/monitor-sync.sh compare   # 唯讀：比對兩邊每個項目最近一次檢查的狀態
 #
+# import 前先在 Console 主機跑一次 deploy/backup-mongo.sh，要退回時才有東西可還原。
 # 切換通知之後就不要再 import：那時以 Console 為準，再匯入會蓋掉同事在 Console 的修改。
 # Studio Core 只讀不寫。資料庫密碼用容器自己的環境變數，不會印出來。
 set -euo pipefail
@@ -14,7 +15,7 @@ SC_MONGO=${SC_MONGO:-studio-core-mongodb}
 CONSOLE_HOST=${CONSOLE_HOST:-ss-uat}
 CONSOLE_MONGO=${CONSOLE_MONGO:-es-console-mongo-1}
 MODE=${1:-}
-case "$MODE" in plan | import | compare) ;; *) sed -n '2,10p' "$0"; exit 1 ;; esac
+case "$MODE" in plan | import | compare) ;; *) sed -n '2,11p' "$0"; exit 1 ;; esac
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -38,7 +39,7 @@ const rows = db.monitoredsites.find().sort({ _id: 1 }).toArray().map((s) => {
 })
 print('BEGIN' + JSON.stringify(rows))
 JS
-sc_mongosh < "$TMP/export.js" | sed -n 's/^.*BEGIN//p' > "$TMP/sites.json"
+sc_mongosh < "$TMP/export.js" | sed -n 's/^BEGIN//p' > "$TMP/sites.json"
 # 讀不到時絕對不能當成「Studio Core 沒有項目」而把 Console 清空
 python3 - "$TMP/sites.json" <<'PY'
 import json, sys

@@ -65,8 +65,8 @@ export async function saveChecks(rows: { siteId: string; url: string; result: Ch
   return new Set(keep.map(r => r.siteId))
 }
 
-export async function checkNow(site: { id: string; url: string }): Promise<void> {
-  const result = await checkSite(site.url)
+export async function checkNow(site: { id: string; url: string }, totalMs?: number): Promise<void> {
+  const result = await checkSite(site.url, { totalMs })
   await saveChecks([{ siteId: site.id, url: site.url, result }], new Date(), 'manual')
 }
 

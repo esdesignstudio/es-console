@@ -91,7 +91,8 @@ export const requestPage: PageRequest = (url, { idleMs, totalMs }) => new Promis
   })
   const total = setTimeout(() => req.destroy(new Error('TIMEOUT')), totalMs)
   req.on('timeout', () => req.destroy(new Error('TIMEOUT')))
-  req.on('close', () => clearTimeout(total))
+  // 有些回應（例如 101）Node 只會觸發 close，不 reject 就永遠等不到結果；已經有結果時 reject 不會有作用
+  req.on('close', () => { clearTimeout(total); reject(new Error('CLOSED')) })
   req.on('error', reject)
   req.end()
 })
@@ -105,20 +106,27 @@ export async function checkSite(rawUrl: string, deps: CheckDeps = {}): Promise<C
   let current = rawUrl.trim()
   let redirectCount = 0
   let res: PageResponse
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // 最外層的總時限：DNS 或任何沒料到的卡住都不能拖住整輪排程
+  const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('TIMEOUT')), totalMs) })
+  deadline.catch(() => {})
   try {
     for (;;) {
-      const url = await assertCheckable(current, deps.lookup)
+      const url = await Promise.race([assertCheckable(current, deps.lookup), deadline])
       const left = totalMs - (now() - start)
       if (left <= 0) throw new Error('TIMEOUT')
-      res = await request(url, { idleMs, totalMs: left })
+      res = await Promise.race([request(url, { idleMs, totalMs: left }), deadline])
       if (res.status < 300 || res.status >= 400 || !res.location || redirectCount >= MAX_REDIRECTS) break
       redirectCount++
-      current = new URL(res.location, url).toString()
+      const next = new URL(res.location, url)
+      current = next.toString()
+      if (!/^https?:$/.test(next.protocol)) throw new Error('BAD_REDIRECT')
     }
   }
   catch (e) {
     return { status: 'down', httpStatus: 0, responseMs: now() - start, redirectCount, finalUrl: current, error: errorCodeOf(e) }
   }
+  finally { clearTimeout(timer) }
   const responseMs = now() - start
   const expiresAt = res.cert?.expiresAt
   const tlsDaysUntilExpiry = expiresAt && !Number.isNaN(expiresAt.getTime()) ? Math.floor((expiresAt.getTime() - now()) / DAY_MS) : undefined

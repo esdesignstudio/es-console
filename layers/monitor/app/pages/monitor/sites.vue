@@ -4,7 +4,7 @@
     <div class="sc-page-head">
       <div class="sc-page-head-left">
         <h1 class="sc-page-title">監控項目</h1>
-        <span class="sc-soft">{{ loading ? '' : `共 ${sites.length} 個` }}</span>
+        <span class="sc-soft">{{ loading || failed ? '' : `共 ${sites.length} 個` }}</span>
       </div>
       <div class="sc-page-head-actions">
         <UButton icon="i-lucide-plus" label="新增監控項目" @click="openForm()" />
@@ -38,7 +38,10 @@
               </div>
             </td>
           </tr>
-          <tr v-if="!loading && !sites.length"><td colspan="6" class="py-8 text-center sc-soft">還沒有監控項目</td></tr>
+          <tr v-if="!loading && !sites.length"><td colspan="6" class="py-8 text-center sc-soft">
+            <template v-if="failed">讀取失敗 <UButton size="xs" variant="outline" color="neutral" label="重試" class="ml-2" @click="load" /></template>
+            <template v-else>還沒有監控項目</template>
+          </td></tr>
         </tbody>
       </table>
     </div>
@@ -79,6 +82,7 @@ const toast = useToast()
 const { confirm } = useConfirm()
 const sites = ref<MonitorSiteView[]>([])
 const loading = ref(true)
+const failed = ref(false)
 const busy = ref('')
 const formOpen = ref(false)
 const saving = ref(false)
@@ -101,8 +105,11 @@ const options = computed(() => {
 })
 
 async function load() {
-  try { sites.value = (await api<MonitorSitesResponse>('/api/monitor/sites')).sites }
-  catch { /* 已提示 */ }
+  try {
+    sites.value = (await api<MonitorSitesResponse>('/api/monitor/sites')).sites
+    failed.value = false
+  }
+  catch { failed.value = true }
   finally { loading.value = false }
 }
 
@@ -136,9 +143,8 @@ async function save() {
 
 async function toggle(s: MonitorSiteView, enabled: boolean) {
   busy.value = s.id
-  const { name, url, category, projectId, customerId, notes } = s
   try {
-    await api(`/api/monitor/sites/${s.id}`, { method: 'PUT', body: { name, url, category, projectId, customerId, notes, enabled } satisfies MonitorSiteInput })
+    await api(`/api/monitor/sites/${s.id}`, { method: 'PUT', body: { enabled } satisfies Partial<MonitorSiteInput> })
     s.enabled = enabled
   }
   catch { /* 已提示 */ }
