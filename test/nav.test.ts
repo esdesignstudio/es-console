@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { navGroups, visibleNavGroups } from '../app/utils/nav'
+import { activeNavPath, navGroups, visibleNavGroups } from '../app/utils/nav'
 
 describe('navGroups', () => {
   it('依 order 排序，系統固定最後', () => {
@@ -23,4 +23,12 @@ describe('visibleNavGroups', () => {
     expect(visibleNavGroups(mods, { dcsnAdmin: true })[0]!.items.map(i => i.label)).toEqual(['站台', '所有連線'])
     expect(mods[0]!.items).toHaveLength(2)
   })
+})
+
+it('activeNavPath：只亮最符合的那一項', () => {
+  const mods = [{ id: 'monitor', label: '網站監測', icon: 'x', order: 25, items: [{ label: '狀態', to: '/monitor' }, { label: '監控項目', to: '/monitor/sites' }] }]
+  expect(activeNavPath(mods, '/monitor')).toBe('/monitor')
+  expect(activeNavPath(mods, '/monitor/sites')).toBe('/monitor/sites')
+  expect(activeNavPath(mods, '/monitor/other')).toBe('/monitor')
+  expect(activeNavPath(mods, '/monitoring')).toBeUndefined()
 })

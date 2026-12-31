@@ -109,13 +109,15 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 1rem;
   overflow-y: auto;
+  padding: 3px; /* 卡片 hover 浮起、外框光暈不被裁掉 */
+  margin: -3px;
   align-content: start;
 }
 /* 電視解析度較低時降到 5 / 4 欄 */
 @media (max-width: 1600px) { .fs-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (max-width: 1280px) { .fs-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 900px)  { .fs-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 700px)  { .fs-grid { grid-template-columns: 1fr; } }
+@media (max-width: 700px)  { .fs-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* 淡入 / 淡出 */
 .fs-fade-enter-active, .fs-fade-leave-active { transition: opacity 180ms ease; }

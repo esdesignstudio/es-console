@@ -14,7 +14,7 @@
     <div class="sc-table-wrap">
       <table class="sc-table">
         <thead>
-          <tr><th>名稱</th><th>網址</th><th>分類</th><th>客戶／專案</th><th>啟用</th><th><span class="sr-only">操作</span></th></tr>
+          <tr><th>名稱</th><th>網址</th><th>分類</th><th class="sc-nowrap">客戶／專案</th><th>啟用</th><th aria-label="操作" /></tr>
         </thead>
         <tbody>
           <tr v-for="s in sites" :key="s.id" :class="{ 'is-off': !s.enabled }">
@@ -29,7 +29,7 @@
             </td>
             <td><a class="url" :href="s.url" target="_blank" rel="noopener">{{ s.url }}</a></td>
             <td class="sc-nowrap"><span class="sc-badge sc-badge-neutral">{{ CATEGORY_LABELS[s.category] }}</span></td>
-            <td class="sc-soft">{{ [s.customer?.name, s.project?.name].filter(Boolean).join(' · ') || '—' }}</td>
+            <td class="sc-soft refs">{{ [s.customer?.name, s.project?.name].filter(Boolean).join(' · ') || '—' }}</td>
             <td><USwitch :model-value="s.enabled" :disabled="busy === s.id" :aria-label="`啟用 ${s.name}`" @update:model-value="v => toggle(s, v)" /></td>
             <td>
               <div class="sc-row-actions">
@@ -168,7 +168,8 @@ useHead({ title: '監控項目 - ES Console' })
 .dot-up { background: var(--color-brand-500); }
 .dot-warning { background: var(--sc-amber); }
 .dot-down { background: var(--sc-rose); }
-.url { font-family: var(--font-mono), ui-monospace, monospace; font-size: var(--sc-fs-xs); color: var(--sc-text-2); overflow-wrap: anywhere; }
+.url { display: inline-block; min-width: 14rem; font-family: var(--font-mono), ui-monospace, monospace; font-size: var(--sc-fs-xs); color: var(--sc-text-2); overflow-wrap: anywhere; }
 .url:hover { color: var(--color-brand-700); }
+.refs { min-width: 8rem; }
 .is-off td:not(:nth-last-child(-n+2)) { opacity: 0.55; }
 </style>

@@ -10,7 +10,7 @@
           :key="item.to"
           :to="item.to"
           class="nav-item"
-          :class="{ 'is-active': isActive(item.to) }"
+          :class="{ 'is-active': item.to === activePath }"
           :data-tip="collapsed ? item.label : undefined"
           :aria-label="collapsed ? item.label : undefined"
         >
@@ -37,9 +37,7 @@ const navFlags = useState<Record<string, boolean>>('consoleNavFlags', () => ({})
 const groups = computed(() => visibleNavGroups(appConfig.consoleModules as ConsoleModule[], navFlags.value))
 const { collapsed, toggle } = useSidebarCollapsed()
 
-function isActive(to: string): boolean {
-  return route.path === to || route.path.startsWith(`${to}/`)
-}
+const activePath = computed(() => activeNavPath(groups.value, route.path))
 </script>
 
 <style scoped>

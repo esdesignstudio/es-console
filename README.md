@@ -1,6 +1,6 @@
 # es-console
 
-ES 對外服務的內部管理台（Nuxt 4 + @nuxt/ui，純前端 SPA + Nitro 伺服器端 API）。模組：AI（管理 es-ai 的站台、額度、金鑰、授權碼與用量匯出）、工具（SEO 檢查、網頁轉 Figma，2026-12-04 從 studio-core 搬來）、臘腸狗（dcsn CMS 的遠端 MCP，讓 claude.ai 協助 PM 上稿）。架構與規則見 `CLAUDE.md`，設計見 es-ai-service 的 `docs/superpowers/specs/2026-12-02-es-console-design.md`。
+ES 對外服務的內部管理台（Nuxt 4 + @nuxt/ui，純前端 SPA + Nitro 伺服器端 API）。模組：AI（管理 es-ai 的站台、額度、金鑰、授權碼與用量匯出）、工具（SEO 檢查、網頁轉 Figma，2026-12-04 從 studio-core 搬來）、臘腸狗（dcsn CMS 的遠端 MCP，讓 claude.ai 協助 PM 上稿）、網站監測（每小時檢查客戶與自家網站，異常時通知 Discord）。架構與規則見 `CLAUDE.md`，設計見 es-ai-service 的 `docs/superpowers/specs/2026-12-02-es-console-design.md`。
 
 > **正式環境的每一步都要 Les 同意後才做**（動 ss-uat、nginx、DNS、憑證、StudioCore 正式站都一樣）。本文件只是步驟，不是授權。密碼、金鑰、授權碼的值不寫進任何文件、log 或 commit。
 
@@ -49,6 +49,7 @@ pnpm build        # 正式建置，輸出 .output/
 | `NUXT_DCSN_SECRET_KEY` | 專用帳號密碼的加密金鑰，至少 32 字元；換掉後所有站台要重新輸入專用帳號密碼 |
 | `NUXT_DCSN_RETENTION_DAYS` | 內容快照與 schema 備份保留天數，預設 90 |
 | `NUXT_DCSN_ADMIN_SUBS` | 臘腸狗管理員的 StudioCore 使用者 id（SSO sub），逗號分隔；空 = 沒有管理員。只有名單內的人能在「連線 › 所有人」撤銷別人的連線 |
+| `NUXT_MONITOR_DISCORD_WEBHOOK` | 網站監測的 Discord webhook；空 = 只檢查、不通知 |
 
 `DEV_FAKE_LOGIN` 只給本機 `pnpm dev`，正式 `.env` 不要放。
 
@@ -197,6 +198,14 @@ console 沒有使用者資料庫，PM 的 SSO 帳號停用後，他之前授權�
 
 ### 實測
 部署到 SIT 後照 `docs/superpowers/plans/2026-12-08-dcsn-mcp-sit-checklist.md` 逐項檢查。**不要在正式站測 schema 改動。**
+
+## 網站監測（`layers/monitor`）
+
+- 每小時第 5 分（容器 `TZ=Asia/Taipei`）檢查所有啟用中的項目。異常＝連不上或狀態碼不在 200–399；警告＝憑證剩不到 30 天、超過 3 秒或轉址 3 次以上。紀錄保留 30 天。
+- 狀態變成異常、或從異常恢復時發 Discord。「立即檢查」與新增後的背景檢查只留紀錄、不通知。
+- Console 不能檢查內網網址：新增時會擋，匯入的會顯示「指向內網位址」。
+- 看排程有沒有跑：`docker logs --since 2h es-console-app-1 | grep monitor`，每輪一行統計。
+- 從 studio-core 切換用 `deploy/monitor-sync.sh`（`plan`、`compare` 唯讀；`import` 會寫 Console）。順序見設計文件「第三部分：切換」，每一步都要 Les 同意。
 
 ## 驗收清單（部署後；以下尚未執行）
 

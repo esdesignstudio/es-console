@@ -12,6 +12,13 @@ export function visibleNavGroups(modules: ConsoleModule[], flags: Record<string,
   return navGroups(modules).map(m => ({ ...m, items: m.items.filter(i => !i.flag || flags[i.flag] === true) }))
 }
 
+/** 目前頁面對應的側欄項目：路徑相同或在它底下，有好幾個符合時取最長的（/monitor/sites 不會連 /monitor 一起亮）。 */
+export function activeNavPath(modules: ConsoleModule[], path: string): string | undefined {
+  return modules.flatMap(m => m.items.map(i => i.to))
+    .filter(to => path === to || path.startsWith(`${to}/`))
+    .sort((a, b) => b.length - a.length)[0]
+}
+
 /** 側欄群組：依 order 由小到大排序，核心的「系統」群組固定最後（不論 order）。不改動傳入陣列。 */
 export function navGroups(modules: ConsoleModule[]): ConsoleModule[] {
   const rank = (m: ConsoleModule) => (m.id === 'system' ? Number.POSITIVE_INFINITY : m.order)

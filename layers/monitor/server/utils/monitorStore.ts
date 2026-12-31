@@ -33,6 +33,15 @@ export async function syncDirectory(): Promise<{ data: MonitorDirectoryData | nu
   return { data, fresh: true }
 }
 
+/** 剛部署、還沒有任何名稱時先向 Studio Core 讀一次，不用等下一次排程；讀不到的話 5 分鐘內不再試，免得每次開頁面都卡住。 */
+let firstSyncAt = 0
+async function namesForView(): Promise<MonitorDirectoryData | null> {
+  const cached = await cachedDirectory()
+  if (cached || Date.now() - firstSyncAt < 5 * 60_000) return cached
+  firstSyncAt = Date.now()
+  return (await syncDirectory()).data
+}
+
 export async function listEnabledSites(): Promise<RunSite[]> {
   await connectDb()
   const rows = await MonitoredSite.find({ enabled: true }).lean<SiteRow[]>()
@@ -87,7 +96,7 @@ const pointOf = (l: LogRow): HistoryPoint => ({
 /** 監控項目加上名稱與最近 24 小時的紀錄。 */
 export async function siteViews(filter: { _id?: string } = {}): Promise<MonitorSiteView[]> {
   await connectDb()
-  const [sites, directory] = await Promise.all([MonitoredSite.find(filter).sort({ createdAt: -1 }).lean<SiteRow[]>(), cachedDirectory()])
+  const [sites, directory] = await Promise.all([MonitoredSite.find(filter).sort({ createdAt: -1 }).lean<SiteRow[]>(), namesForView()])
   const logs = await HealthCheckLog.find({ siteId: { $in: sites.map(s => s._id) }, checkedAt: { $gte: new Date(Date.now() - DAY_MS) } })
     .sort({ checkedAt: 1 }).lean<LogRow[]>()
   const bySite = new Map<string, LogRow[]>()

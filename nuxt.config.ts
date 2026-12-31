@@ -28,7 +28,7 @@ export default defineNuxtConfig({
       icons: [
         'lucide:loader-circle', 'lucide:chevron-down', 'lucide:chevron-up', 'lucide:chevron-left', 'lucide:chevron-right',
         'lucide:check', 'lucide:x', 'lucide:minus', 'lucide:plus', 'lucide:search', 'lucide:circle-check', 'lucide:circle-x',
-        'lucide:circle-alert', 'lucide:info', 'lucide:ellipsis', 'lucide:arrow-left', 'lucide:arrow-right',
+        'lucide:circle-alert', 'lucide:info', 'lucide:ellipsis', 'lucide:arrow-left', 'lucide:arrow-right', 'lucide:arrow-up-right',
         'lucide:sun', 'lucide:moon', 'lucide:monitor',
       ],
     },
